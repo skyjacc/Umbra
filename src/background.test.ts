@@ -1,6 +1,6 @@
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
 import { flatBands } from './lib/sound-profile';
-import { bandsToPreset } from './lib/engine-io';
+import { bandsToPreset, BUILD } from './lib/engine-io';
 
 let handlers: Record<string, Function>, messages: any[], active: any, captured: any[];
 let sync: Record<string, any>, local: Record<string, any>, session: Record<string, any>;
@@ -29,7 +29,7 @@ beforeEach(async () => {
       onMessage: listener('message'), onInstalled: listener('installed'),
       sendMessage: vi.fn((m: any, cb?: any) => {
         messages.push(structuredClone(m));
-        const response = m.type === 'getStatus' ? { type: 'workspaceStatus', build: '2.5.0', tabs: structuredClone(captured) } : undefined;
+        const response = m.type === 'getStatus' ? { type: 'workspaceStatus', build: BUILD, tabs: structuredClone(captured) } : undefined;
         if (cb) cb(response);
         return Promise.resolve(response);
       })
@@ -62,8 +62,8 @@ describe('worker capture lifecycle', () => {
     expect(chromeMock.offscreen.closeDocument).toHaveBeenCalledOnce();
     finishClose(); await flush();
     expect(chromeMock.offscreen.createDocument).toHaveBeenCalledOnce();
-    expect(first).toHaveBeenCalledWith({ ok: true, build: '2.5.0' });
-    expect(second).toHaveBeenCalledWith({ ok: true, build: '2.5.0' });
+    expect(first).toHaveBeenCalledWith({ ok: true, build: BUILD });
+    expect(second).toHaveBeenCalledWith({ ok: true, build: BUILD });
   });
 
   it('does not let a delayed Stop cancel a later manual Start', async () => {

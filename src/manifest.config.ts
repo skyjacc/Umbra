@@ -8,7 +8,7 @@ export default defineManifest({
   short_name: 'Umbra EQ',
   description: '__MSG_extensionDescription__',
   default_locale: 'en',
-  version: '2.5.0',
+  version: '2.5.1',
   homepage_url: 'https://github.com/skyjacc/Umbra',
   minimum_chrome_version: '116',
   icons: {
