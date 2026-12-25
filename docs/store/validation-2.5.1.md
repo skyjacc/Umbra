@@ -1,6 +1,6 @@
 # 2.5.1 release validation
 
-**Status recorded 2026-12-25:** prepared, not tagged and not submitted to Chrome Web Store. The public listing shows 2.5.0.
+**Status recorded 2026-12-25:** tagged `v2.5.1` and published as a [GitHub release](https://github.com/skyjacc/Umbra/releases/tag/v2.5.1). The Chrome Web Store submission is not recorded yet; the public listing shows 2.5.0.
 
 ## Automated checks — 2026-12-25
 
@@ -31,12 +31,21 @@ The packaged files ran in Chromium against local test pages that play a tone and
 
 A preset, a site rule and a global curve were made through the 2.5.0 popup. The same browser profile was then opened with 2.5.1. Stored data was identical, and the popup showed the same presets, rule and band values.
 
-## Not checked
+## Manual check
 
-- Capture started by a real click on the toolbar button. Go through the Pre-submit list in [DEPLOY.md](../../DEPLOY.md) before uploading to the store.
+The maintainer checked the build by hand before the tag was pushed and approved the release. Individual steps were not written down, so the items below stay listed as having no recorded result.
+
+## No recorded result
+
+- Capture started by a real click on the toolbar button.
 - YouTube and other streaming sites, protected media, fullscreen, and subjective listening.
 - Browsers other than Chromium.
 
 ## Package
 
-The store package is built by CI from the `v2.5.1` tag and attached to the GitHub Release. Record its size and SHA-256 here once it exists.
+CI built the store package from tag `v2.5.1` (commit `ab6f3054b3f4761f349d0ff8e6d2e11159282c8c`) and attached it to the GitHub release. The [tag run](https://github.com/skyjacc/Umbra/actions/runs/51783948717) passed, including the check that the manifest version matches the tag.
+
+- Package: `umbra-eq-2.5.1.zip`, 675,538 bytes.
+- SHA-256: `69db8c53a19f2f084810deb006a68b715afccd9fcc978df8db15ba694bb435b9`.
+
+The checks above ran on a local build of the same source. The published file has the same size; its contents were not compared separately.

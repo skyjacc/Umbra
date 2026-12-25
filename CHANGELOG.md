@@ -4,6 +4,8 @@ All notable changes to Umbra EQ are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [semantic versioning](https://semver.org/).
 
+## [Unreleased]
+
 ## [2.5.1] — 2026-12-25
 
 Chrome Web Store publication is tracked separately in [PROJECT.md](PROJECT.md).
