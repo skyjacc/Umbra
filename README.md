@@ -25,6 +25,10 @@
 </p>
 
 <p align="center">
+  <img src="docs/demo-en.gif" alt="Umbra EQ in use: a band is dragged on the curve, presets are switched, and a sound is saved for one site" width="820">
+</p>
+
+<p align="center">
   <a href="docs/store/screenshots/en-eq.jpg"><img src="docs/store/screenshots/en-eq.jpg" alt="Umbra EQ 2.5.0 — equalizer and volume controls in the native Chrome popup" width="820"></a>
 </p>
 <p align="center">

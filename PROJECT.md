@@ -238,6 +238,8 @@ No `tabs`, no `host_permissions`, no `<all_urls>`.
 | `public/onboarding.js` / `.html` | First-run guide (opens on install) |
 | `public/_locales/en/` / `ru/` | Localized manifest name, summary and shortcut description |
 | `docs/store/` | EN/RU descriptions, privacy-form notes and store asset brief |
+| `docs/demo-en.gif` / `demo-ru.gif` | README animation, built from `promo/` |
+| `promo/` | Sources for the store tile, screenshots, demo video and README animation; not part of the build |
 | `public/icon16/32/48/128.png` | Toolbar + store icons |
 | `public/fonts/` | Inter Variable + Geist Mono (+ their OFL licenses) |
 | `build-zip.ps1` | Packages the store zip from `dist/` (forward-slash entries via System.IO.Compression) |

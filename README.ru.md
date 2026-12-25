@@ -25,6 +25,10 @@
 </p>
 
 <p align="center">
+  <img src="docs/demo-ru.gif" alt="Umbra EQ в работе: полосу тянут по кривой, переключают пресеты и сохраняют звук для одного сайта" width="820">
+</p>
+
+<p align="center">
   <a href="docs/store/screenshots/ru-eq.jpg"><img src="docs/store/screenshots/ru-eq.jpg" alt="Umbra EQ 2.5.0 — эквалайзер и управление громкостью в нативном popup Chrome" width="820"></a>
 </p>
 <p align="center">

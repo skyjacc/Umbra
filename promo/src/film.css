@@ -1,0 +1,21 @@
+#stage { position: relative; width: 1920px; height: 1080px; overflow: hidden; background: var(--ink); }
+#stage > * { position: absolute; }
+.field { inset: 0; }
+.headline { font-weight: 750; letter-spacing: -0.045em; line-height: 1.02; white-space: nowrap; }
+.headline span { display: block; }
+.popup { width: 620px; height: 580px; transform-origin: 0 0; border-radius: 10px; overflow: hidden; box-shadow: 0 1px 0 rgba(255,255,255,.12) inset, 0 40px 80px -20px rgba(12, 10, 48, .55), 0 6px 18px rgba(12, 10, 48, .3); }
+.popup iframe { width: 620px; height: 580px; border: 0; display: block; }
+.window { width: 1640px; height: 960px; border-radius: 20px; background: #fff; overflow: hidden; box-shadow: 0 50px 110px -30px rgba(10, 8, 50, .65); }
+.tabs { height: 52px; background: #cfd2f4; display: flex; align-items: flex-end; padding-left: 96px; }
+.lights { position: absolute; left: 24px; top: 19px; display: flex; gap: 9px; }
+.lights i { width: 14px; height: 14px; border-radius: 50%; background: #9da2d8; }
+.tab { height: 42px; width: 330px; background: #fff; border-radius: 13px 13px 0 0; display: flex; align-items: center; gap: 12px; padding: 0 16px; font-size: 19px; font-weight: 550; color: #2a2950; }
+.tab b { width: 18px; height: 18px; border-radius: 5px; }
+.tab svg { margin-left: auto; }
+.bar { height: 60px; display: flex; align-items: center; gap: 22px; padding: 0 28px; border-bottom: 1px solid #e6e7f8; }
+.url { flex: 1; height: 40px; border-radius: 20px; background: #eef0fd; color: #45447a; font-size: 20px; font-weight: 500; display: flex; align-items: center; padding: 0 22px; }
+.ext { width: 44px; height: 44px; border-radius: 12px; background: #dfe1ff; display: grid; place-items: center; }
+.ext img { width: 28px; height: 28px; border-radius: 7px; display: block; }
+.page { position: absolute; left: 0; top: 112px; width: 1640px; bottom: 0; }
+.track { position: absolute; height: 8px; border-radius: 4px; }
+.track i { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 4px; }
