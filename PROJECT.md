@@ -9,9 +9,9 @@ stands**. For narrower docs see the [Documentation index](#15-documentation-inde
 - **License:** MIT (author: skyjacc) — see `LICENSE`
 - **Status as of 2026-12-25:** the
   [public Chrome Web Store listing](https://chromewebstore.google.com/detail/plkncppcgglcjdkmcdeajhbfccbnnoee)
-  shows **2.5.0**, updated 2026-11-09. 2.5.1 is prepared in source; it is not
-  tagged or submitted. The GitHub release for 2.5.0 is still a draft, so `releases/latest`
-  serves 2.4.1.
+  shows **2.5.0**, updated 2026-11-09. 2.5.1 is tagged and published as a
+  [GitHub release](https://github.com/skyjacc/Umbra/releases/tag/v2.5.1); its store
+  submission is not recorded yet.
   Public repository: `skyjacc/Umbra`. A source version, GitHub
   release or uploaded ZIP does not establish store publication. See §13 for remaining checks.
 
@@ -293,7 +293,9 @@ and descriptions are prepared. 2.5.1 adds fixes only; the feature set is that of
 These are implementation facts, not store-review approval.
 
 **Published:** the Chrome Web Store listing shows **2.5.0**, updated 2026-11-09 (checked
-2026-12-25). The GitHub release for 2.5.0 is still a draft. Checks for 2.5.1 are in
+2026-12-25). GitHub Releases offers **2.5.1**, published 2026-12-25 from tag `v2.5.1`. Version
+2.5.0 has no GitHub release or tag; its draft was deleted when 2.5.1 replaced it. Checks and the
+package hash for 2.5.1 are in
 [`docs/store/validation-2.5.1.md`](docs/store/validation-2.5.1.md).
 
 **Real-site validation, 2026-11-09:** the production ZIP with SHA-256
@@ -319,10 +321,10 @@ and applied before the common limiter without changing the stored master gain. I
 estimate, not measured loudness matching; an engaged limiter can reduce its audible effect.
 
 **Pending / optional:**
-1. Release 2.5.1: go through the Pre-submit list by hand, tag `v2.5.1`, then upload the package
-   to Chrome Web Store (see [`DEPLOY.md`](DEPLOY.md)). Publish or delete the draft GitHub
-   release for 2.5.0 first. Additional store languages remain optional; current aggregate
-   store metrics do not establish which acquisition source caused growth.
+1. Upload the 2.5.1 package from the GitHub release to Chrome Web Store (see
+   [`docs/store/submit-2.5.1.ru.md`](docs/store/submit-2.5.1.ru.md)) and record the submission.
+   Additional store languages remain optional; current aggregate store metrics do not
+   establish which acquisition source caused growth.
 2. Record a demo of the shipped UI if needed; do not use the withdrawn redesign as a release asset.
 3. Prepare Edge Add-ons + Opera listings if pursuing those stores; complete their current
    privacy/data-use forms from actual behavior, including the local-audio / browser-sync distinction.
