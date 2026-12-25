@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8" /><title>Umbra popup</title>
+<style>*,*::before,*::after{transition:none!important;animation:none!important}:focus-visible{outline:none!important}</style>
+<script>
+  // A frame is a moment, not a stretch of time: the clock and rAF only move when the film says so.
+  // The spectrum and peak meter read the rendered soundtrack through the popup's own messages.
+  let now = 0, queue = [], next = 1, audio = { fft: null, peak: 0 };
+  performance.now = () => now;
+  window.requestAnimationFrame = (f) => { queue.push([next, f]); return next++; };
+  window.cancelAnimationFrame = (id) => { queue = queue.filter((q) => q[0] !== id); };
+  window.tickTo = (ms, sound) => { now = ms; audio = sound; const q = queue; queue = []; q.forEach(([, f]) => f(ms)); };
+  window.chrome = { runtime: { id: 'film', getURL: () => '#', lastError: undefined, onMessage: { addListener() {}, removeListener() {} },
+    sendMessage: (m, cb) => { if (m.type === 'getFFT') cb(audio); return Promise.resolve(); } } };
+</script></head>
+<body data-theme="eclipse"><div id="root"></div><script type="module" src="./src/popup.tsx"></script></body></html>

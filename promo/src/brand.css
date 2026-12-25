@@ -1,0 +1,17 @@
+@font-face {
+  font-family: 'Inter Promo';
+  src: url('/fonts/InterVariable.ttf') format('truetype');
+  font-weight: 100 900;
+}
+:root {
+  /* Umbra's lavender and teal, pushed to poster strength; ink is the popup's own ground. */
+  --sky: #8f97ff;
+  --deep: #4a45d6;
+  --ink: #12112a;
+  --paper: #e9eaff;
+  --teal: #46c3cf;
+  --moon: #fff3d6;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; padding: 0; }
+body { font-family: 'Inter Promo', sans-serif; font-optical-sizing: auto; -webkit-font-smoothing: antialiased; }

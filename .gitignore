@@ -42,3 +42,6 @@ release/
 
 # Store marketing assets (generated, for upload)
 store-assets/
+
+# Rendered promo frames, sound and video (sources are in promo/)
+promo/out/
