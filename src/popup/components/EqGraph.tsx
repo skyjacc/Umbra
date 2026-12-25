@@ -229,6 +229,9 @@ export function EqGraph({ bands, sampleRate, spectrumOn = false, visible = true,
   // than a bare Element — focusing it is the whole point, and a bare Element cannot be focused.
   function dotDown(i: number, e: React.PointerEvent<SVGCircleElement>) {
     if (!editable) return; // no live capture on the active tab — read-only
+    // The context menu swallows the release, and the drag never ends. On macOS Ctrl+click opens it too.
+    if (e.button !== 0 || e.ctrlKey) return;
+    if (liveRef.current) onCommit(); // a second finger, or a lost release: save the drag this one replaces
     // Take the focus the pointer press would have given this dot, and take it BEFORE
     // preventDefault, which is what removes it.
     //
@@ -248,7 +251,7 @@ export function EqGraph({ bands, sampleRate, spectrumOn = false, visible = true,
     if (document.activeElement !== dot) onSelectBand?.(i);
     e.preventDefault();
     dragIdx.current = i;
-    liveRef.current = bands.slice();
+    liveRef.current = null; // set by the first move, so a plain click has nothing to commit
     setHover(i);
     try {
       eqRef.current?.setPointerCapture(e.pointerId);
@@ -284,8 +287,8 @@ export function EqGraph({ bands, sampleRate, spectrumOn = false, visible = true,
   function eqUp() {
     if (dragIdx.current != null) {
       dragIdx.current = null;
+      if (liveRef.current) onCommit();
       liveRef.current = null;
-      onCommit();
     }
     setHover(null);
   }

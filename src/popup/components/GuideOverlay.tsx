@@ -13,10 +13,9 @@ import { DEFAULT_FREQUENCIES } from '@/lib/audio';
  * the same tokens the equalizer itself uses (--g-peak, --g-shelf, --g-axis, --accent) so the guide
  * looks like something Umbra drew about itself rather than documentation bolted on beside it.
  *
- * THE KEY BINDINGS BELOW WERE READ OUT OF THE CODE, NOT OUT OF THE OLD COMMENT. EqGraph's own
- * header still claims "Shift+Up/Down = Q"; it does not do that. `stepKind` maps Shift to a COARSE
- * step and Alt to a FINE one, and both arrow branches feed gain (up/down) or frequency
- * (left/right). Q has no keyboard binding on a dot at all — it is Shift+drag, or the Q field.
+ * THE KEY BINDINGS BELOW WERE READ OUT OF THE CODE. `stepKind` maps Shift to a COARSE step and Alt
+ * to a FINE one, and both arrow branches feed gain (up/down) or frequency (left/right). Q has no
+ * keyboard binding on a dot at all — it is Shift+drag, or the Q field.
  * Step sizes come from STEPS in lib/band-input.ts.
  */
 

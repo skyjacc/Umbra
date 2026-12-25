@@ -7,6 +7,25 @@ describe('hostMatchesPattern', () => {
     expect(hostMatchesPattern('youtube.com', 'music.youtube.com')).toBe(false);
   });
 
+  it('ignores www. and a port typed into the pattern', () => {
+    expect(hostMatchesPattern('www.youtube.com', 'www.youtube.com')).toBe(true);
+    expect(hostMatchesPattern('youtube.com', 'www.youtube.')).toBe(true);
+    expect(hostMatchesPattern('localhost', 'localhost:3000')).toBe(true);
+    expect(hostMatchesPattern('192.168.1.5', '192.168.1.5:32400')).toBe(true);
+    expect(hostMatchesPattern('[::1]', '[::1]:8080')).toBe(true);
+    expect(hostMatchesPattern('[::1]', '[::1]')).toBe(true);
+    expect(hostMatchesPattern('youtube.com', 'www.')).toBe(false);
+  });
+
+  it('counts a two-part country ending as one ending', () => {
+    expect(hostMatchesPattern('bbc.co.uk', 'bbc.')).toBe(true);
+    expect(hostMatchesPattern('amazon.com.br', 'amazon')).toBe(true);
+    // Spelling out the first half used to be the only way to cover it, so those rules keep working.
+    expect(hostMatchesPattern('amazon.co.uk', 'amazon.co.')).toBe(true);
+    expect(hostMatchesPattern('music.amazon.co.uk', 'amazon.')).toBe(false);
+    expect(hostMatchesPattern('amazon.example.com', 'amazon.')).toBe(false);
+  });
+
   it('ignores a leading www. on the host', () => {
     expect(hostMatchesPattern('www.youtube.com', 'youtube.com')).toBe(true);
     expect(hostMatchesPattern('www.youtube.com', 'youtube.')).toBe(true);
@@ -38,6 +57,12 @@ describe('hostMatchesPattern', () => {
     expect(hostMatchesPattern('soundcloud.com', 'soundcloud')).toBe(true);
     expect(hostMatchesPattern('soundcloud.gg', 'soundcloud')).toBe(true);
     expect(hostMatchesPattern('m.soundcloud.com', 'soundcloud')).toBe(false);
+  });
+
+  it('bare word — also a host that is only that word', () => {
+    expect(hostMatchesPattern('localhost', 'localhost')).toBe(true);
+    expect(hostMatchesPattern('nas', 'plex')).toBe(false);
+    expect(hostMatchesPattern('nas', 'nas.')).toBe(false); // an explicit dot still asks for a tld
   });
 
   it('film piracy case — one name, many tlds', () => {
@@ -130,9 +155,14 @@ describe('patternForHost', () => {
     expect(patternForHost('co.company', 'anyTld')).toBe('co.');
   });
 
-  it('handles a single-label host', () => {
-    expect(patternForHost('localhost', 'exact')).toBe('localhost');
-    expect(patternForHost('localhost', 'anyTld')).toBe('localhost.');
+  it('gives a host without a TLD, or an IP address, a rule that works on that very host', () => {
+    for (const host of ['localhost', 'nas', '192.168.1.5', '[::1]']) {
+      for (const s of ['exact', 'anyTld', 'anySub'] as const) {
+        expect(patternForHost(host, s)).toBe(host);
+        expect(hostMatchesPattern(host, patternForHost(host, s)), `${host} / ${s}`).toBe(true);
+      }
+    }
+    expect(hostMatchesPattern('192.168.2.5', patternForHost('192.168.1.5', 'anySub'))).toBe(false);
   });
 
   it('returns an empty pattern for an empty host', () => {

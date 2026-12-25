@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { NUM_FILTERS, sanitizeFilter, type Band } from '@/lib/audio';
-import { type PresetBands } from '@/lib/presets';
-import { matchRule, newRuleId, patternForHost, type Rule } from '@/lib/rules';
+import { isPresetName, presetBandsEqual, presetNamed, type PresetBands } from '@/lib/presets';
+import { matchRule, newRuleId, type Rule } from '@/lib/rules';
 import { captureUIState, showsGraph, type CaptureSkipReason } from '@/lib/capture-state';
 import { commitDecision, COMMIT_DEBOUNCE_MS } from '@/lib/commit-policy';
-import { makeJournal, planReplay, ruleFingerprint, type RuleFingerprint } from '@/lib/journal';
-import { quantizeRules } from '@/lib/quantize';
+import { makeJournal, planReplay, ruleFingerprint, type EditJournal, type RuleFingerprint } from '@/lib/journal';
+import { quantizeCurve, quantizeRules } from '@/lib/quantize';
 import { provenanceOf } from '@/lib/provenance';
 import {
   isBypassed,
@@ -16,9 +16,9 @@ import {
   mayMirrorBuffer,
   commitOnUnbypass
 } from '@/lib/bypass';
-import { planResetProfile, makeResetSnapshot, applyUndoReset, resetControls } from '@/lib/reset';
+import { planResetProfile, makeResetSnapshot, applyUndoReset } from '@/lib/reset';
 import { NO_UNDO, armUndo, undoAfter, canUndo, type UndoEvent, type UndoSlot } from '@/lib/undo';
-import { fingerprintWorld, planArm, planUndo, type ResetUndoRecord } from '@/lib/undo-state';
+import { fingerprintWorld, planArm, planUndo, worldsEqual, type ResetUndoRecord } from '@/lib/undo-state';
 import { canResetChanges, planResetChanges, applyRestore, type RestoreWriters } from '@/lib/reset-changes';
 import { AUTO_GAIN_DEFAULT, outputGain } from '@/lib/auto-gain';
 import { refreshFor } from '@/lib/storage-events';
@@ -28,7 +28,6 @@ import { planSaveForSite, applySavePlan, setRuleIdFactory, type SaveWriters } fr
 import {
   NO_PREVIEW,
   NO_BASELINE,
-  previewForDrag,
   previewForBypass,
   captureBaseline as latchBaseline,
   type Preview,
@@ -37,6 +36,9 @@ import {
 import { BUILTIN_PRESETS } from '@/lib/builtins';
 import { t } from './i18n';
 import * as io from '@/lib/engine-io';
+
+type StoredSound = { bands: Band[]; gain: number; presetName?: string };
+type Mirrors = { rules: Rule[]; global: StoredSound | null };
 
 export interface TabInfo {
   id: number;
@@ -60,11 +62,13 @@ const toBands = (eqFilters: any[]): Band[] =>
 const bandsEqual = (a: Band[], b: Band[]): boolean =>
   a.length === b.length && a.every((x, i) => !!b[i] && x.frequency === b[i].frequency && x.gain === b[i].gain && x.q === b[i].q);
 
-// The popup's engine. The editable curve tracks the ACTIVE tab; each captured tab
-// holds its own EQ (offscreen), and a tab's curve is remembered per hostname.
+const importError = (error: io.ImportError): string => t('note.importFailed', { err: t('importError.' + error) });
+
 // The planner mints rule ids through this so tests can pin them; the popup wants the real thing.
 setRuleIdFactory(newRuleId);
 
+// The popup's engine. The editable curve tracks the ACTIVE tab; each captured tab holds its own EQ
+// (offscreen), and what it plays is resolved from its site's rule or the global profile.
 export function useEngine() {
   const [tabs, setTabs] = useState<TabState[]>([]);
   const [activeTabId, setActiveTabId] = useState<number | null>(null);
@@ -79,8 +83,6 @@ export function useEngine() {
   // A capture was asked for and hasn't reported back. Capture startup is a popup -> background ->
   // offscreen -> getUserMedia round trip; without this the UI would say "not running" throughout it.
   const [inFlight, setInFlight] = useState(false);
-  // Mirrors previewRef for rendering — the ref alone would not re-render the action row.
-  const [previewOn, setPreviewOn] = useState(false);
   // What the last Reset profile overwrote, and whether it is still offerable. One slot for one
   // operation — see lib/undo.ts for why a boolean beside a ref was the wrong shape.
   const [undoSlot, setUndoSlot] = useState<UndoSlot<ResetUndoRecord>>(NO_UNDO);
@@ -135,8 +137,8 @@ export function useEngine() {
     }
   });
   // Level-match the tab against what it sounded like before the curve was shaped. Off by default,
-  // and a RENDERING of the gain rather than a change to it — see lib/auto-gain.ts. Persisted the
-  // shared with the worker for command-only capture; it is not part of any profile.
+  // and a RENDERING of the gain rather than a change to it — see lib/auto-gain.ts. Stored where the
+  // worker can read it too, for keyboard-only capture; it is not part of any profile.
   const [autoGain, setAutoGain] = useState<boolean>(() => {
     try {
       return localStorage.AUTO_GAIN === '1';
@@ -225,7 +227,7 @@ export function useEngine() {
   // The offscreen document has NO chrome.storage access, so the ENGINE can't resolve a tab's
   // sound. The POPUP is the source of truth: it holds the global profile, resolves each tab
   // (rule → global → flat), and pushes the bands to the engine (a dumb applier).
-  const globalRef = useRef<{ bands: Band[]; gain: number; presetName?: string } | null>(null);
+  const globalRef = useRef<StoredSound | null>(null);
 
   // The engine is playing something other than resolvedFor(activeHost) — a live drag today, a
   // bypass or an A/B slot later. Ephemeral by design: it is never written to storage, and it dies
@@ -234,14 +236,13 @@ export function useEngine() {
   /**
    * The ONLY way to change what the engine is previewing.
    *
-   * `previewRef`, `previewOn` and `bypassed` were three independently settable holders of one
-   * fact, and every bypass defect found in review was two of them drifting apart: a commit that
-   * cleared the ref but not the flag left the badge insisting the equalizer was off while the tab
-   * audibly played again. Setting them together makes that class unrepresentable.
+   * `previewRef` and `bypassed` hold one fact, and every bypass defect found in review was the two
+   * drifting apart: a commit that cleared the ref but not the flag left the badge insisting the
+   * equalizer was off while the tab audibly played again. Setting them together makes that class
+   * unrepresentable.
    */
   const setPreview = useCallback((next: Preview) => {
     previewRef.current = next;
-    setPreviewOn(next.has);
     setBypassed(isBypassed(next));
   }, []);
 
@@ -253,7 +254,6 @@ export function useEngine() {
    * out with `dirty`.
    */
   const committedSinceBaseline = useRef(false);
-
 
   const refreshResettable = useCallback(
     () =>
@@ -290,9 +290,9 @@ export function useEngine() {
   /** One restore at a time — see undoReset. */
   const undoInFlight = useRef(false);
 
-  // Every writer of saved state calls this BEFORE its first mutation. There are four today
-  // (commitTarget, resetAll, applyPreset, and saveForThisSite once it lands); missing one means a
-  // silent loss of the global profile, so keep this list and the call sites in step.
+  // Every edit calls this BEFORE its first mutation: a band drag, a volume drag, and applying a
+  // preset. Missing one means a silent loss of the global profile, so keep this list and the call
+  // sites in step. Naming the stored sound is not an edit, and Reset profile has its own undo.
   const captureBaseline = useCallback(() => {
     const mr = activeHostRef.current ? matchRule(activeHostRef.current, rulesRef.current) : null;
     baselineRef.current = latchBaseline(baselineRef.current, {
@@ -317,20 +317,55 @@ export function useEngine() {
     else journalThrottle(() => void io.writeJournal(j));
   }, [journalThrottle]);
 
+  /**
+   * The recovery copy of an edit that storage refused after the tab had moved to another site.
+   *
+   * It cannot go back to being `dirty`: the buffer holds the new site's sound by then, and the next
+   * flush would write that over the wrong target. So this popup returns to what is stored, and the
+   * next one replays the journal, checking for itself that nothing newer was saved. There is one
+   * journal slot: an edit in progress on the new site borrows it, and clearJournal gives it back.
+   */
+  const owed = useRef<EditJournal | null>(null);
+  /** How many times the tab has moved, so a late completion can tell whose buffer it is looking at. */
+  const visit = useRef(0);
+  /**
+   * The mirrors as they were before the last refused commit, and as that commit left them. While they
+   * still hold the refused edit, `before` is what storage holds, so a retry must fall back to it.
+   */
+  const refused = useRef<{ before: Mirrors; installed: Mirrors } | null>(null);
+
+  /** Drop the recovery copy of an edit that is stored now, but not one that is still owed. */
+  const clearJournal = useCallback(async () => {
+    await io.clearJournal();
+    if (owed.current && !dirty.current) await io.writeJournal(owed.current);
+  }, []);
+
+  /** An edit begun while the last one is still unsaved keeps the base that is really stored. */
+  const noteEditBase = useCallback(() => {
+    if (dirty.current) return;
+    const mr = activeHostRef.current ? matchRule(activeHostRef.current, rulesRef.current) : null;
+    journalTargetWas.current = mr ? ruleFingerprint(mr) : null;
+  }, []);
+
   // Where the curve on screen came from, as the header renders it. Derived every render from the
   // state that already exists — see lib/provenance.ts for why there is no second field.
   const provenance = useMemo(() => {
-    const has = (o: Record<string, unknown>, k: string) => Object.prototype.hasOwnProperty.call(o, k);
-    const named = has(presets, activePreset)
-      ? presets[activePreset]
-      : has(BUILTIN_PRESETS, activePreset)
-        ? BUILTIN_PRESETS[activePreset]
-        : null;
+    const named = presetNamed(presets, activePreset) ?? presetNamed(BUILTIN_PRESETS, activePreset);
     return provenanceOf({ presetName: activePreset, current: io.bandsToPreset(bands), named });
   }, [activePreset, bands, presets]);
 
   const resolvedFor = useCallback((host: string) =>
     resolveSound(host, rulesRef.current, presetsRef.current, globalRef.current), []);
+
+  /** Refs and state together: the refs are compared again before the next render refreshes them. */
+  const showSound = useCallback((sound: { bands: Band[]; gain: number; presetName: string }) => {
+    bandsRef.current = sound.bands;
+    gainRef.current = sound.gain;
+    activeRef.current = sound.presetName;
+    setBands(sound.bands);
+    setGain(sound.gain);
+    setActivePreset(sound.presetName);
+  }, []);
 
   // Push every captured tab's resolved sound to the engine, and mirror the active tab's in
   // the graph. Skips while the user is mid-drag (don't clobber a live edit).
@@ -360,14 +395,19 @@ export function useEngine() {
         // Skip the state write when the resolved curve is value-identical: resolvedFor allocates
         // fresh arrays, so a no-change broadcast would otherwise bust EqGraph's memo every time.
         if (r.gain !== gainRef.current || r.presetName !== activeRef.current || !bandsEqual(r.bands, bandsRef.current)) {
-          setBands(r.bands);
-          setGain(r.gain);
-          setActivePreset(r.presetName);
+          showSound(r);
         }
       }
     },
-    [resolvedFor, sentGain]
+    [resolvedFor, sentGain, showSound]
   );
+
+  // Mirror the resolved sound into the editor directly. applyEverywhere only mirrors a captured tab
+  // or the global editor, so without this the graph would keep showing a discarded curve.
+  const mirrorResolved = useCallback(() => {
+    const r = resolvedFor(activeHostRef.current);
+    showSound(r);
+  }, [resolvedFor, showSound]);
 
   const capturing = activeTabId != null && tabs.some((t) => t.id === activeTabId);
   // Editing needs a live capture on the active tab. In the standalone dev preview
@@ -408,6 +448,8 @@ export function useEngine() {
   // would re-create commitTarget and every callback built on it.
   const showNoticeRef = useRef(showNotice);
   showNoticeRef.current = showNotice;
+  // Same trick for the pending save, which is defined further down.
+  const flushRef = useRef(() => {});
 
   const maybeAutoCapture = useCallback((list: TabState[]) => {
     if (!hydratedRef.current) return;
@@ -419,6 +461,34 @@ export function useEngine() {
     beginFlight();
     io.toBackground('toggleCapture', { on: true, auto: true }); // Ears-style: open popup = EQ the tab (skips tabs the user Stopped)
   }, [beginFlight]);
+
+  /**
+   * The active tab is now on another site.
+   *
+   * activeHost used to be learned once, at boot. But a page can navigate by itself under an open
+   * popup, and capturing it again then left the popup editing — and saving to — the rule of the
+   * site it had just left. The session bookkeeping describes that old site, so it goes too.
+   */
+  const adoptHost = useCallback((host: string) => {
+    // An edit made on the old site is saved there, not carried across. The bypass ends first, so a
+    // draft counts as an edit: leaving bypass is what saves one.
+    setPreview(NO_PREVIEW);
+    flushRef.current();
+    ++visit.current;
+    cancelDeferredEdits();
+    interacting.current = false;
+    dirty.current = false;
+    baselineRef.current = NO_BASELINE;
+    committedSinceBaseline.current = false;
+    // A Reset profile can still be undone from here, but not with what the old site owed.
+    const debt = { baseline: NO_BASELINE, committed: false };
+    if (pendingReset.current) pendingReset.current.debt = debt;
+    setUndoSlot((cur) => (cur.armed ? armUndo({ ...cur.snapshot, debt }) : cur));
+    refreshResettable();
+    activeHostRef.current = host;
+    setActiveHost(host);
+    setCapturable(true);
+  }, [cancelDeferredEdits, refreshResettable, setPreview]);
 
   const handleStatus = useCallback(
     (msg: any) => {
@@ -452,7 +522,9 @@ export function useEngine() {
       tabsRef.current = list;
       setTabs(list);
       // A live capture on the active tab settles the question: drop any reason we were showing.
-      if (activeIdRef.current != null && list.some((t) => t.id === activeIdRef.current)) {
+      const current = list.find((t) => t.id === activeIdRef.current);
+      if (current) {
+        if (current.host !== activeHostRef.current) adoptHost(current.host);
         setSkipReason(null);
         setLastError(null);
         endFlight();
@@ -466,7 +538,7 @@ export function useEngine() {
       applyEverywhere(list);
       maybeAutoCapture(list);
     },
-    [maybeAutoCapture, applyEverywhere, setRulesMirror]
+    [maybeAutoCapture, applyEverywhere, adoptHost, endFlight]
   );
 
   // Boot: paint presets + domain preview, learn the active tab, wake the engine.
@@ -526,11 +598,19 @@ export function useEngine() {
           globalRef.current = { bands: io.presetToBands(plan.bands), gain: plan.gain, presetName: g?.presetName ?? '' };
           const res = await io.writeDefaultEq(globalRef.current.bands, plan.gain, globalRef.current.presetName);
           if (res.ok) await io.clearJournal();
-          else showNoticeRef.current(t('note.rulesSaveFailed'));
+          else {
+            globalRef.current = g; // storage does not have it, and the journal still does
+            owed.current = journal as EditJournal;
+            showNoticeRef.current(t('note.soundSaveFailed'));
+          }
         } else if (plan.action === 'apply-rule') {
           const res = await io.writeRulesResult(setRulesMirror(plan.rules));
           if (res.ok) await io.clearJournal();
-          else showNoticeRef.current(t('note.rulesSaveFailed'));
+          else {
+            setRulesMirror(rules0);
+            owed.current = journal as EditJournal;
+            showNoticeRef.current(t('note.rulesSaveFailed'));
+          }
         } else if (plan.action === 'discard') {
           await io.clearJournal(); // superseded, unusable, or aimed at something that is gone
         }
@@ -724,19 +804,28 @@ export function useEngine() {
       const version = ++editVersion.current;
       send.cancel();
       journalThrottle.cancel();
-      const mr = activeHostRef.current ? matchRule(activeHostRef.current, rulesRef.current) : null;
+      const host = activeHostRef.current;
+      const startedAt = visit.current;
+      const last = refused.current;
+      const before =
+        last && last.installed.rules === rulesRef.current && last.installed.global === globalRef.current
+          ? last.before
+          : { rules: rulesRef.current, global: globalRef.current };
+      const mr = host ? matchRule(host, rulesRef.current) : null;
       // Closing the popup can flush before the trailing journal callback. Save the actual
       // commit payload now so a rejected canonical write still has the latest recovery copy.
-      void io.writeJournal(makeJournal(
+      const journal = makeJournal(
         mr ? { kind: 'rule', id: mr.id } : { kind: 'global' },
         io.bandsToPreset(bands), gain, Date.now(),
         mr ? (dirty.current ? journalTargetWas.current : ruleFingerprint(mr)) : null
-      ));
+      );
+      void io.writeJournal(journal);
       // The edit is about to reach storage; anything after this point is a fresh change.
       dirty.current = false;
       committedSinceBaseline.current = true;
       refreshResettable();
       noteUndoEvent('commit');
+      let write: Promise<{ ok: boolean }>;
       if (mr) {
         // Write the applied preset's name (or '' for a hand-tweak) so a ruled site's label reflects
         // the curve that actually plays, instead of a stale earlier preset name.
@@ -749,28 +838,45 @@ export function useEngine() {
         ); // mirrored before the write so applyEverywhere resolves with the new rule immediately
         // A ruled site writes to storage.sync, which caps writes per minute AND per hour. Dropping
         // this result made a refused write invisible: the UI kept showing the new sound as saved.
-        io.writeRulesResult(next).then((res) => {
-          if (version !== editVersion.current) return;
-          if (res.ok) void io.clearJournal(); // ONLY on success — a failed write must keep the record
-          else {
-            dirty.current = true; // still unsaved — a later flush or commit can try again
-            showNoticeRef.current(t('note.rulesSaveFailed'));
-          }
-        });
+        write = io.writeRulesResult(next);
       } else {
         globalRef.current = { bands, gain, presetName };
-        io.writeDefaultEq(bands, gain, presetName).then((res) => {
-          if (version !== editVersion.current) return;
-          if (res.ok) void io.clearJournal();
-          else {
-            dirty.current = true;
-            showNoticeRef.current(t('note.rulesSaveFailed'));
-          }
-        });
+        write = io.writeDefaultEq(bands, gain, presetName);
       }
+      const installed = { rules: rulesRef.current, global: globalRef.current };
+      // This edit replaces an older one that is still owed to the same target.
+      if (owed.current && (mr ? owed.current.target.kind === 'rule' && owed.current.target.id === mr.id : owed.current.target.kind === 'global')) {
+        owed.current = null;
+      }
+      void write.then(({ ok }) => {
+        const superseded = version !== editVersion.current;
+        if (ok) {
+          if (!superseded) void clearJournal(); // ONLY on success — a failed write must keep the record
+          return;
+        }
+        const notice = t(mr ? 'note.rulesSaveFailed' : 'note.soundSaveFailed');
+        if (startedAt !== visit.current && (superseded || host !== activeHostRef.current)) {
+          owed.current = journal;
+          if (!dirty.current) void io.writeJournal(journal);
+          // Only what this write installed is taken back: a refresh since then read the truth, and a
+          // later write that was accepted carried this edit with it.
+          if (rulesRef.current === installed.rules && globalRef.current === installed.global) {
+            setRulesMirror(before.rules);
+            globalRef.current = before.global;
+            applyEverywhere(tabsRef.current);
+          }
+          showNoticeRef.current(notice);
+          return;
+        }
+        refused.current = { before, installed };
+        if (dirty.current) journalTargetWas.current = journal.targetWas; // an edit begun meanwhile
+        if (superseded) return;
+        dirty.current = true; // still unsaved — a later flush or commit can try again
+        showNoticeRef.current(notice);
+      });
       applyEverywhere(tabsRef.current);
     },
-    [applyEverywhere, setRulesMirror]
+    [applyEverywhere, clearJournal, noteUndoEvent, refreshResettable, setRulesMirror]
   );
 
   // Coalesce the VISUAL band update to one per frame — setBands isn't throttled like the engine
@@ -782,8 +888,7 @@ export function useEngine() {
       ++editVersion.current;
       if (!interacting.current) {
         captureBaseline(); // first movement of this drag
-        const mr = activeHostRef.current ? matchRule(activeHostRef.current, rulesRef.current) : null;
-        journalTargetWas.current = mr ? ruleFingerprint(mr) : null;
+        noteEditBase();
       }
       interacting.current = true;
       dirty.current = true; // unsaved from the first move, not only once the gesture settles
@@ -817,8 +922,7 @@ export function useEngine() {
       ++editVersion.current;
       if (!interacting.current) {
         captureBaseline();
-        const mr = activeHostRef.current ? matchRule(activeHostRef.current, rulesRef.current) : null;
-        journalTargetWas.current = mr ? ruleFingerprint(mr) : null;
+        noteEditBase();
       }
       interacting.current = true;
       dirty.current = true;
@@ -845,6 +949,9 @@ export function useEngine() {
   const commitTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const commitWindowOpenedAt = useRef(0);
   const onCommit = useCallback(() => {
+    // A click on a dot, a tab through a field: a gesture ended, but nothing was edited. Saving here
+    // turned a rule that follows a preset into a frozen copy of it, and spent the Reset undo.
+    if (!dirty.current) return;
     // Bypass is a draft: the edit stays in the buffer, `dirty` stays true, and leaveBypass writes
     // it once when the user comes back to hearing the result.
     if (!persistsNow(previewRef.current)) return;
@@ -896,7 +1003,9 @@ export function useEngine() {
     interacting.current = false;
     setPreview(previewAfterCommit(previewRef.current));
     commitTarget(bandsRef.current, gainRef.current, activeRef.current);
-  }, [commitTarget]);
+  }, [commitTarget, setPreview]);
+
+  flushRef.current = flushPendingCommit;
 
   // Cancel any queued frame on unmount so no callback fires on a dead tree. The commit timer is
   // deliberately NOT cancelled here — see the lifecycle effect below.
@@ -938,12 +1047,13 @@ export function useEngine() {
   // the captured set — the user presses Stop, or the browser revokes the stream.
   useEffect(() => {
     if (showsGraph(captureState)) return;
+    // The bypass ends first, so its draft is saved here like it is when the user switches bypass off.
+    setPreview(NO_PREVIEW);
     // Flush rather than onCommit(): arming a fresh 200ms fuse is the wrong move when the thing
     // that just happened is the tab disappearing underneath the drag.
     flushPendingCommit();
     interacting.current = false;
-    setPreview(NO_PREVIEW);
-  }, [captureState, flushPendingCommit]);
+  }, [captureState, flushPendingCommit, setPreview]);
 
   const toggleCapture = useCallback(() => {
     const on = !capturing;
@@ -960,17 +1070,6 @@ export function useEngine() {
   const stopTab = useCallback((id: number) => {
     io.toBackground('stopCapture', { tabId: id });
   }, []);
-
-  // On the current site: reset to flat. Unruled → the global profile; ruled → remove the rule.
-  // Mirror the resolved sound into the editor directly. applyEverywhere only mirrors tabs it
-  // pushed to, and the active "tab" may not be among them (the global editor's own tab isn't
-  // captured), so without this the graph would keep showing the discarded curve.
-  const mirrorResolved = useCallback(() => {
-    const r = resolvedFor(activeHostRef.current);
-    setBands(r.bands);
-    setGain(r.gain);
-    setActivePreset(r.presetName);
-  }, [resolvedFor]);
 
   // --- bypass:on:start ------------------------------------------------------------------------
   // Turning bypass ON writes NOTHING. Not commitTarget, not writeDefaultEq, not writeRules, not
@@ -1006,7 +1105,6 @@ export function useEngine() {
    * the user just built rather than the one it had before they started.
    */
   const leaveBypass = useCallback(() => {
-
     const owed = commitOnUnbypass({ dirty: dirty.current });
     if (commitTimer.current) {
       clearTimeout(commitTimer.current);
@@ -1036,7 +1134,7 @@ export function useEngine() {
         autoGainRef.current = previous;
         setAutoGain(previous);
         applyEverywhere(tabsRef.current);
-        showNoticeRef.current(t('note.rulesSaveFailed'));
+        showNoticeRef.current(t('note.settingSaveFailed'));
       }
     });
   }, [applyEverywhere]);
@@ -1076,27 +1174,51 @@ export function useEngine() {
     if (plan.action !== 'restore') return;
     const version = ++editVersion.current;
     cancelDeferredEdits();
+    const host = activeHostRef.current;
+    const before = {
+      rules: rulesRef.current,
+      global: globalRef.current,
+      bands: bandsRef.current,
+      gain: gainRef.current,
+      presetName: activeRef.current,
+      dirty: dirty.current
+    };
 
     if (commitTimer.current) {
       clearTimeout(commitTimer.current);
       commitTimer.current = null;
     }
     interacting.current = false;
+    dirty.current = false; // or closing the popup now would save the restored sound as an edit
     setPreview(previewAfterCommit(previewRef.current)); // a drag preview ends; a bypass does not
+    let installed = { rules: before.rules, global: before.global };
 
-    // The sound goes back either way — that is what the user pressed the button for. What is
-    // gated on the WRITE is everything that claims something happened: the notice, the journal,
-    // and the undo slot from an older Reset profile.
+    // The sound goes back at once — that is what the user pressed the button for. What waits for
+    // the WRITE is everything that claims something happened: the notice, the journal, and the
+    // undo slot from an older Reset profile.
     void applyRestore(plan, restoreWriters).then((outcome) => {
-      if (version !== editVersion.current) return;
+      const superseded = version !== editVersion.current;
       if (outcome === 'write-failed') {
-        showNoticeRef.current(t('note.rulesSaveFailed'));
-        return; // storage still holds the edit: keep the journal and keep the undo armed
+        // Storage still holds the edit, and nothing would ever write the baseline there. Leaving it
+        // playing would be a sound the next open silently takes back, so the edit returns, with its
+        // journal, its undo and the Reset button. Only what this reset installed is taken back.
+        if (rulesRef.current === installed.rules) setRulesMirror(before.rules);
+        if (globalRef.current === installed.global) globalRef.current = before.global;
+        applyEverywhere(tabsRef.current);
+        showNoticeRef.current(t('note.soundSaveFailed'));
+        if (superseded || host !== activeHostRef.current) return; // the screen shows something newer
+        dirty.current = before.dirty;
+        showSound(before);
+        const id = activeIdRef.current;
+        if (id != null && sendsBandsToActiveTab(previewRef.current)) {
+          io.toOffscreen('applySettings', { tabId: id, eqFilters: before.bands, gain: sentGain(before.gain, before.bands), activePreset: before.presetName });
+        }
+        return;
       }
-      dirty.current = false;
+      if (superseded) return;
       committedSinceBaseline.current = false;
       refreshResettable();
-      void io.clearJournal(); // the recovery copy described an edit the user just took back
+      void clearJournal(); // the recovery copy described an edit the user just took back
       showNoticeRef.current(t('note.changesReset'));
       // Only a write that actually happened may spend the undo. Pressing Reset when the baseline
       // rule has since been deleted writes NOTHING, and treating that as a write destroyed the
@@ -1106,6 +1228,7 @@ export function useEngine() {
 
     if (plan.global) globalRef.current = plan.global.to;
     if (plan.rules) setRulesMirror(plan.rules);
+    installed = { rules: rulesRef.current, global: globalRef.current };
 
     bandsRef.current = plan.bands;
     setBands(plan.bands);
@@ -1113,8 +1236,7 @@ export function useEngine() {
     setGain(plan.gain);
     applyEverywhere(tabsRef.current);
     mirrorResolved();
-  }, [applyEverywhere, mirrorResolved, noteUndoEvent, setPreview, setRulesMirror]);
-
+  }, [applyEverywhere, clearJournal, mirrorResolved, noteUndoEvent, sentGain, setPreview, setRulesMirror, showSound]);
 
   // The destructive one: on a ruled site it DELETES the rule, elsewhere it flattens the profile
   // every tab without a rule plays. Snapshot first so the notice can offer an undo.
@@ -1162,6 +1284,11 @@ export function useEngine() {
     // allowed to undo. See lib/undo-state.ts.
     const record: ResetUndoRecord = { snapshot, debt, produces: fingerprintWorld(rulesRef.current, globalRef.current) };
     pendingReset.current = record;
+    // Like every other operation that replaces the whole array: an edit or a new rule accepted now
+    // would store the array without the rule, even if this delete is then refused.
+    stateTransactionRef.current = true;
+    setStateTransaction(true);
+    const installed = { rules: rulesRef.current, global: globalRef.current };
 
     // This operation has its own undo, so the session baseline retires with it: a reset is not a
     // displacement and must not be rolled back by the next "Save for this site". Synchronously,
@@ -1172,11 +1299,17 @@ export function useEngine() {
     refreshResettable();
 
     void write.then((res) => {
-      if (version !== editVersion.current) return;
+      stateTransactionRef.current = false;
+      setStateTransaction(false);
       const outcome = planArm({ ok: res.ok, isCurrent: pendingReset.current === record });
       if (outcome === 'superseded') return; // a newer reset owns the slot; this one is not on screen
-      pendingReset.current = null;
       if (outcome === 'refused') {
+        pendingReset.current = null;
+        // Storage still holds the old sound, so the mirrors must too — otherwise the tab plays the
+        // reset, and the next rule saved writes the array without the rule nobody managed to delete.
+        // Only what this reset installed is taken back; a refresh since then read the truth itself.
+        if (rulesRef.current === installed.rules) setRulesMirror(record.snapshot.rules);
+        if (globalRef.current === installed.global) globalRef.current = record.snapshot.global;
         // The reset never happened, so the displacement it cancelled is still owed — put the whole
         // debt back, both halves. Unless a new edit has since latched its own baseline against the
         // (still unchanged) profile, in which case it owns the slot now.
@@ -1185,21 +1318,26 @@ export function useEngine() {
           committedSinceBaseline.current = record.debt.committed;
           refreshResettable();
         }
-        showNoticeRef.current(t('note.rulesSaveFailed'));
+        applyEverywhere(tabsRef.current);
+        mirrorResolved();
+        showNoticeRef.current(t(plan.action === 'delete-rule' ? 'note.rulesSaveFailed' : 'note.soundSaveFailed'));
         return; // nothing to undo, and nothing to celebrate
       }
+      if (version !== editVersion.current) return; // an edit since then left no reset to undo
+      pendingReset.current = null;
       setUndoSlot(armUndo(record));
-      void io.clearJournal();
+      void clearJournal();
       showNoticeRef.current(t('note.profileReset'), true);
     });
     applyEverywhere(tabsRef.current);
     mirrorResolved();
-  }, [applyEverywhere, mirrorResolved, captureBaseline, setRulesMirror]);
+  }, [applyEverywhere, cancelDeferredEdits, clearJournal, mirrorResolved, refreshResettable, setPreview, setRulesMirror]);
 
-  // Put back exactly what resetProfile overwrote. The snapshot is deep, so it survived the reset
-  // replacing those very arrays.
   /**
-   * The restore itself. Split from the click handler so the in-flight guard cannot be bypassed by
+   * The restore itself: exactly what resetProfile overwrote. The snapshot is deep, so it survived
+   * the reset replacing those very arrays.
+   *
+   * Split from the click handler so the in-flight guard cannot be bypassed by
    * an early return inside the body, and so the guard's release is a `finally` around one call.
    */
   const runUndo = useCallback(
@@ -1221,6 +1359,7 @@ export function useEngine() {
       // reproduce it, the comparison would say "unchanged", and the undo would write an empty
       // rules array over a rule that had arrived since. readWorld reports the failure instead, so
       // this refuses rather than guesses — it does not lean on readRules for the answer.
+      const startedAt = visit.current;
       const world = await io.readWorld();
       if (!world) {
         showNoticeRef.current(t('note.undoUnavailable'));
@@ -1261,7 +1400,7 @@ export function useEngine() {
       const rulesThen = fingerprintWorld(record.snapshot.rules, null).rules;
       const outcome = await applyUndoReset(record.snapshot, restoreWriters, rulesHere === rulesThen);
       if (outcome !== 'restored') {
-        showNoticeRef.current(t('note.rulesSaveFailed'));
+        showNoticeRef.current(t('note.soundSaveFailed'));
         return; // slot stays armed: this snapshot is still the only copy
       }
       setRulesMirror(record.snapshot.rules);
@@ -1269,8 +1408,10 @@ export function useEngine() {
       // The bookkeeping travels with the sound. Both halves, verbatim from the record: the
       // baseline so "Save for this site" still owes what the session displaced, and `committed` so
       // "Reset changes" agrees with it instead of reading a different world.
-      baselineRef.current = record.debt.baseline;
-      committedSinceBaseline.current = record.debt.committed;
+      if (startedAt === visit.current) {
+        baselineRef.current = record.debt.baseline;
+        committedSinceBaseline.current = record.debt.committed;
+      }
       refreshResettable();
       setUndoSlot(undoAfter(undoSlot, 'undo'));
       applyEverywhere(tabsRef.current);
@@ -1281,7 +1422,6 @@ export function useEngine() {
 
   // Put back exactly what resetProfile overwrote, if the world has not moved since.
   const undoReset = useCallback(async () => {
-
     if (!undoSlot.armed || !hydratedRef.current || stateTransactionRef.current) return;
     // `armed` alone does not stop a second click: the slot is not spent until the restore lands,
     // several awaits away. Two buttons carry this action — the toast and the More view — and both
@@ -1310,6 +1450,7 @@ export function useEngine() {
   const saveRuleFromCurrent = useCallback(
     async (scope: 'exact' | 'anyTld' | 'anySub', target: 'update-matching' | 'always-create') => {
       if (!hydratedRef.current || stateTransactionRef.current) return;
+      const host = activeHostRef.current; // the tab may be somewhere else by the time this is stored
 
       // First, and before anything else: a queued commit must not land after the rule is written,
       // match it, and rewrite it with a stale curve.
@@ -1319,14 +1460,15 @@ export function useEngine() {
       }
       interacting.current = false;
 
+      const matched = target === 'update-matching' && host ? matchRule(host, rulesRef.current) : null;
       const plan = planSaveForSite({
-        host: activeHostRef.current,
+        host,
         rules: rulesRef.current,
         // The two entry points differ HERE and only here. "Save for this site" replaces the rule
         // that is actually shaping the tab; the Rules chips have always appended a new rule for the
         // scope you picked, and 6.1 is about the write sequence, not about changing that.
         matchedRule:
-          target === 'update-matching' && activeHostRef.current ? matchRule(activeHostRef.current, rulesRef.current) : null,
+          target === 'update-matching' && host ? matchRule(host, rulesRef.current) : null,
         bands: io.bandsToPreset(bandsRef.current), // the editing buffer — bypass never touches it
         gain: gainRef.current,
         presetName: activeRef.current || '',
@@ -1345,41 +1487,44 @@ export function useEngine() {
       stateTransactionRef.current = true;
       setStateTransaction(true);
       try {
+        const writers: SaveWriters = {
+          writeRules: (next) => io.writeRulesResult(next),
+          writeGlobal: (bands, gain, presetName) => io.writeDefaultEq(bands, gain, presetName),
+          clearGlobal: () => io.clearDefaultEq(),
+          clearJournal
+        };
+        const outcome = await applySavePlan(plan, writers);
 
-      const writers: SaveWriters = {
-        writeRules: (next) => io.writeRulesResult(next),
-        writeGlobal: (bands, gain, presetName) => io.writeDefaultEq(bands, gain, presetName),
-        clearGlobal: () => io.clearDefaultEq(),
-        clearJournal: () => io.clearJournal()
-      };
-      noteUndoEvent('save-for-site');
-      const outcome = await applySavePlan(plan, writers);
+        if (outcome === 'rule-write-failed') {
+          // Nothing changed. The edit is still on the global profile and the journal still describes
+          // it, which is exactly where the user was a moment ago — say so rather than fail silently.
+          showNoticeRef.current(t('note.rulesSaveFailed'));
+          return;
+        }
 
-      if (outcome === 'rule-write-failed') {
-        // Nothing changed. The edit is still on the global profile and the journal still describes
-        // it, which is exactly where the user was a moment ago — say so rather than fail silently.
-        showNoticeRef.current(t('note.rulesSaveFailed'));
-        return;
-      }
+        noteUndoEvent('save-for-site');
+        if (matched && owed.current?.target.kind === 'rule' && owed.current.target.id === matched.id) {
+          owed.current = null; // the user has just decided what this rule sounds like
+          void io.clearJournal();
+        }
+        setRulesMirror(plan.rules); // applySavePlan already stored it; keep the mirror in step
+        if (plan.globalRollback && outcome === 'saved') globalRef.current = plan.globalRollback.to;
+        setPreview(NO_PREVIEW);
+        dirty.current = false;
+        if (outcome === 'saved') {
+          baselineRef.current = NO_BASELINE;
+          committedSinceBaseline.current = false;
+        }
+        // A failed global rollback still owes a restore, with its journal and Reset changes intact.
+        refreshResettable();
+        applyEverywhere(tabsRef.current);
+        mirrorResolved();
 
-      setRulesMirror(plan.rules); // applySavePlan already stored it; keep the mirror in step
-      if (plan.globalRollback && outcome === 'saved') globalRef.current = plan.globalRollback.to;
-      setPreview(NO_PREVIEW);
-      dirty.current = false;
-      if (outcome === 'saved') {
-        baselineRef.current = NO_BASELINE;
-        committedSinceBaseline.current = false;
-      }
-      // A failed global rollback still owes a restore, with its journal and Reset changes intact.
-      refreshResettable();
-      applyEverywhere(tabsRef.current);
-      mirrorResolved();
-
-      showNoticeRef.current(
-        outcome === 'saved-global-not-restored'
-          ? t('note.savedForSitePartial', { host: activeHostRef.current })
-          : t(plan.created ? 'note.savedForSite' : 'note.ruleUpdated', { host: activeHostRef.current })
-      );
+        showNoticeRef.current(
+          outcome === 'saved-global-not-restored'
+            ? t('note.savedForSitePartial', { host })
+            : t(plan.created ? 'note.savedForSite' : 'note.ruleUpdated', { host })
+        );
       } finally {
         stateTransactionRef.current = false;
         setStateTransaction(false);
@@ -1436,6 +1581,17 @@ export function useEngine() {
 
   const matchedRule = useMemo(() => (activeHost ? matchRule(activeHost, rules) : null), [activeHost, rules]);
 
+  /**
+   * Re-read the presets after changing them. The ref moves with the state: a rule imported in the
+   * same breath resolves against it before React renders. A failed read keeps the list we have.
+   */
+  const reloadPresets = useCallback(async () => {
+    const result = await io.refreshPresetsResult();
+    if (!result.ok) return;
+    presetsRef.current = result.presets;
+    setPresets(result.presets);
+  }, []);
+
   // ---- Share by code (offline base64; presets and/or rules) ----
   const copyCode = useCallback(
     async (code: string) => {
@@ -1460,19 +1616,14 @@ export function useEngine() {
       }
       let pCount = 0;
       let rCount = 0;
-      let presetErr = '';
       if (data.presets && typeof data.presets === 'object') {
         const res = await io.importPresetsText(JSON.stringify(data.presets));
-        if (!res.error) {
-          pCount = res.count;
-          setPresets(await io.refreshPresets());
-        } else {
-          presetErr = res.error;
+        if (res.error) {
+          showNotice(importError(res.error));
+          return; // rules in this payload may depend on the presets that were not stored
         }
-      }
-      if (presetErr) {
-        showNotice(t('note.importFailed', { err: presetErr }));
-        return; // rules in this payload may depend on the presets that were not stored
+        pCount = res.count;
+        await reloadPresets();
       }
       const valid = io.sanitizeImportedRules(data.rules);
       if (valid.length) {
@@ -1484,12 +1635,12 @@ export function useEngine() {
         rCount = valid.length;
       }
       if (!pCount && !rCount) {
-        showNotice(presetErr ? t('note.importFailed', { err: presetErr }) : t('note.codeInvalid'));
+        showNotice(t('note.codeInvalid'));
         return;
       }
       showNotice(t('note.codeImported', { p: pCount, r: rCount }));
     },
-    [persistRules, showNotice]
+    [persistRules, reloadPresets, showNotice]
   );
 
   const applyPreset = useCallback(
@@ -1500,14 +1651,12 @@ export function useEngine() {
         return;
       }
       const version = ++editVersion.current;
-      let p = presetsRef.current[name];
+      let p = presetNamed(presetsRef.current, name);
       if (!p) {
-        const fresh = await io.refreshPresets();
+        await reloadPresets();
         if (version !== editVersion.current) return;
-        setPresets(fresh);
-        p = fresh[name];
+        p = presetNamed(presetsRef.current, name) ?? presetNamed(BUILTIN_PRESETS, name); // built-ins aren't in sync storage
       }
-      if (!p) p = BUILTIN_PRESETS[name]; // curated built-ins aren't in sync storage
       if (!p) {
         showNotice(t('note.notFound', { name }));
         return;
@@ -1520,7 +1669,8 @@ export function useEngine() {
       interacting.current = false;
       setPreview(previewAfterCommit(previewRef.current));
       const nb = io.presetToBands(p);
-      captureBaseline(); // writer #3 — commits immediately, with no debounce to hide behind
+      captureBaseline(); // commits immediately, with no debounce to hide behind
+      noteEditBase();
       setBands(nb);
       bandsRef.current = nb; // keep the save buffer in step; commitTarget below uses nb directly
       setActivePreset(name);
@@ -1538,23 +1688,83 @@ export function useEngine() {
       if (id != null) io.toOffscreen('applySettings', { tabId: id, eqFilters: nb, gain: sentGain(gainRef.current, nb), activePreset: name });
       commitTarget(nb, gainRef.current, name);
     },
-    [showNotice, commitTarget, captureBaseline, sentGain]
+    [showNotice, commitTarget, captureBaseline, noteEditBase, reloadPresets, sentGain]
+  );
+
+  /**
+   * The stored sound IS this preset now, so say so where the sound is stored.
+   *
+   * Setting the header alone did not last: the next resolve read the old label back from storage.
+   * Only the label changes. A rule that follows a preset by name already says which one, and
+   * renaming it would point the site at another sound.
+   */
+  const nameStoredSound = useCallback(
+    (name: string, curve: PresetBands) => {
+      if (stateTransactionRef.current) return;
+      const isThis = (stored: PresetBands) => presetBandsEqual(quantizeCurve(stored), quantizeCurve(curve));
+      const before = { rules: rulesRef.current, global: globalRef.current };
+      const rule = activeHostRef.current ? matchRule(activeHostRef.current, before.rules) : null;
+      let write: Promise<{ ok: boolean }>;
+      if (rule) {
+        if (rule.mode !== 'curve' || !rule.curve || !isThis(rule.curve)) return;
+        write = io.writeRulesResult(setRulesMirror(before.rules.map((r) => (r.id === rule.id ? { ...r, preset: name } : r))));
+      } else {
+        const stored = before.global ?? { bands: io.flatBands(), gain: 1 };
+        if (!isThis(io.bandsToPreset(stored.bands))) return;
+        globalRef.current = { ...stored, presetName: name };
+        write = io.writeDefaultEq(stored.bands, stored.gain, name);
+      }
+      const named = { rules: rulesRef.current, global: globalRef.current };
+      // A name is not a new sound, so an armed Reset undo survives it: that snapshot can be the only
+      // copy of a deleted rule. It only has to recognize the world with the new name in it.
+      const carryUndo = (from: typeof before, to: typeof before) =>
+        setUndoSlot((cur) =>
+          cur.armed && worldsEqual(cur.snapshot.produces, fingerprintWorld(from.rules, from.global))
+            ? armUndo({ ...cur.snapshot, produces: fingerprintWorld(to.rules, to.global) })
+            : cur
+        );
+      carryUndo(before, named);
+      applyEverywhere(tabsRef.current);
+      void write.then((res) => {
+        if (res.ok) return;
+        if (rulesRef.current === named.rules && globalRef.current === named.global) {
+          setRulesMirror(before.rules);
+          globalRef.current = before.global;
+          applyEverywhere(tabsRef.current);
+        }
+        carryUndo(named, before);
+        showNoticeRef.current(t(rule ? 'note.rulesSaveFailed' : 'note.soundSaveFailed'));
+      });
+    },
+    [applyEverywhere, setRulesMirror]
   );
 
   const savePreset = useCallback(
     async (name: string) => {
       if (!hydratedRef.current || stateTransactionRef.current) return;
+      if (!isPresetName(name)) {
+        showNotice(t('note.presetNameRefused', { name }));
+        return;
+      }
+      const saved = bandsRef.current;
+      const startedAt = visit.current;
       try {
-        await io.savePreset(name, bandsRef.current); // just names the current curve (sync storage)
+        await io.savePreset(name, saved); // just names the current curve (sync storage)
       } catch {
         showNotice(t('note.saveFailed'));
         return;
       }
-      setActivePreset(name);
-      setPresets(await io.refreshPresets());
+      await reloadPresets();
+      if (startedAt !== visit.current) {
+        // Another site by now, with its own sound: the preset is saved, and that is all.
+      } else if (dirty.current) {
+        // Not stored yet — a bypass draft, or the save debounce. The commit takes the name along.
+        activeRef.current = name;
+        setActivePreset(name);
+      } else nameStoredSound(name, io.bandsToPreset(saved));
       showNotice(t('note.saved', { name }));
     },
-    [showNotice]
+    [nameStoredSound, reloadPresets, showNotice]
   );
 
   const deletePreset = useCallback(
@@ -1565,24 +1775,23 @@ export function useEngine() {
         showNotice(t('note.deleteFailed'));
         return;
       }
-      if (activeRef.current === name) setActivePreset('');
-      setPresets(await io.refreshPresets());
+      await reloadPresets(); // the sound keeps saying it is based on it — see lib/provenance.ts
       showNotice(t('note.deleted', { name }));
     },
-    [showNotice]
+    [reloadPresets, showNotice]
   );
 
   const importPresets = useCallback(
     async (text: string) => {
       const res = await io.importPresetsText(text);
       if (res.error) {
-        showNotice(t('note.importFailed', { err: res.error }));
+        showNotice(importError(res.error));
         return;
       }
-      setPresets(await io.refreshPresets());
+      await reloadPresets();
       showNotice(t('note.imported', { n: res.count }));
     },
-    [showNotice]
+    [reloadPresets, showNotice]
   );
 
   const exportPresets = useCallback(() => {
@@ -1638,8 +1847,6 @@ export function useEngine() {
     undoReset,
     canUndoReset: canUndo(undoSlot),
     canResetChanges: resettable,
-    previewOn,
-    resetControls: resetControls({ previewSource: previewRef.current.source, dirty: dirty.current }),
     addRule,
     updateRule,
     deleteRule,

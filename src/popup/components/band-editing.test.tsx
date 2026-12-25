@@ -36,6 +36,16 @@ describe('Restored controls — keyboard, gain and modal isolation', () => {
     expect(onCommit).toHaveBeenCalledTimes(2);
   });
 
+  it('moves the fader with the main button only', () => {
+    const onGain = vi.fn();
+    render(<VerticalVolume gain={1} onGain={onGain} onCommit={vi.fn()} />);
+    fireEvent.pointerDown(screen.getByRole('slider'), { button: 2, clientY: 10 });
+    fireEvent.pointerDown(screen.getByRole('slider'), { button: 0, ctrlKey: true, clientY: 10 });
+    expect(onGain).not.toHaveBeenCalled();
+    fireEvent.pointerDown(screen.getByRole('slider'), { clientY: 10 });
+    expect(onGain).toHaveBeenCalledOnce();
+  });
+
   it('keeps a disabled fader read-only from the keyboard', () => {
     const onGain = vi.fn();
     render(<VerticalVolume gain={1} editable={false} onGain={onGain} onCommit={vi.fn()} />);
@@ -337,6 +347,48 @@ describe('EqGraph — selecting a band with the pointer', () => {
     expect(onCommit).not.toHaveBeenCalled();
   });
 
+  it('commits a drag once, and a click that moved nothing never', () => {
+    // A click used to save on release. On a site whose rule follows a preset, that froze the rule
+    // into a copy of the preset — for a gesture in which the user changed nothing.
+    const { onBands, onCommit, dots } = setup();
+    const graph = screen.getByRole('group');
+    fireEvent.pointerDown(dots[4]);
+    fireEvent.pointerUp(graph);
+    expect(onCommit).not.toHaveBeenCalled();
+    fireEvent.pointerDown(dots[4]);
+    fireEvent.pointerMove(graph, { clientX: 250, clientY: 60 });
+    fireEvent.pointerUp(graph);
+    expect(onBands).toHaveBeenCalledOnce();
+    expect(onCommit).toHaveBeenCalledOnce();
+  });
+
+  it('commits a drag that a second press cuts short', () => {
+    // Two fingers on two dots, or a release the browser swallowed: the first edit was never saved.
+    const { onCommit, dots } = setup();
+    const graph = screen.getByRole('group');
+    fireEvent.pointerDown(dots[4], { pointerId: 1 });
+    fireEvent.pointerMove(graph, { pointerId: 1, clientX: 250, clientY: 60 });
+    fireEvent.pointerDown(dots[5], { pointerId: 2 });
+    fireEvent.pointerUp(graph, { pointerId: 2 });
+    expect(onCommit).toHaveBeenCalledOnce();
+  });
+
+  it('leaves Ctrl+click to the context menu, as macOS does', () => {
+    const { onBands, dots } = setup();
+    fireEvent.pointerDown(dots[4], { button: 0, ctrlKey: true });
+    fireEvent.pointerMove(screen.getByRole('group'), { clientX: 250, clientY: 60 });
+    expect(onBands).not.toHaveBeenCalled();
+  });
+
+  it('leaves the right button to the context menu', () => {
+    // It started a drag, and the menu swallowed the release — so the dot then followed the pointer
+    // with no button held.
+    const { onBands, dots } = setup();
+    fireEvent.pointerDown(dots[4], { button: 2 });
+    fireEvent.pointerMove(screen.getByRole('group'), { clientX: 250, clientY: 60 });
+    expect(onBands).not.toHaveBeenCalled();
+  });
+
   it('keeps the keyboard nudge working after a pointer selection', () => {
     // The two paths share the dot; adding the pointer one must not disturb the other.
     const { onBands, onCommit, dots } = setup();
@@ -364,7 +416,6 @@ describe('EqGraph — selecting a band with the pointer', () => {
     expect(point(3).getAttribute('r')).toBe('6.5');
   });
 });
-
 
 describe('Responsive graph editing and shelf filters', () => {
   it.each([0.7, 1, 1.7])('maps a pointer at scale %s back to the plotted coordinates', (scale) => {

@@ -55,7 +55,8 @@ Thin bass on laptop speakers, one video mixed too quiet, another too harsh — U
   the header keeps saying *Based on Vocal*, so a tweaked preset never becomes an anonymous curve.
 - **Auto Gain** *(off by default)* — estimates level compensation from the EQ settings without
   changing your saved volume. It does not measure the track’s loudness or automatically normalize different videos.
-- **Output peak meter** — shows the combined stereo output of all captured tabs after the limiter.
+- **Output peak meter** — shows the combined stereo output of all captured tabs after the limiter,
+  and turns red while the limiter is holding it down.
   The spectrum still shows the selected tab.
 - **Browser-tab audio capture** — processes the audio Chrome makes available from a tab.
   Protected media and browser-internal pages may not support capture.

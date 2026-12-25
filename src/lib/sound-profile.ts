@@ -1,5 +1,5 @@
 import { NUM_FILTERS, DEFAULT_FREQUENCIES, DEFAULT_Q, clampMasterGain, sanitizeFilter, filterType, type Band } from './audio';
-import { coerceBands, UNSAFE_KEYS, type PresetBands } from './presets';
+import { coerceBands, presetNamed, UNSAFE_KEYS, type PresetBands } from './presets';
 import { matchRule, type Rule } from './rules';
 import { BUILTIN_PRESETS } from './builtins';
 
@@ -27,8 +27,7 @@ export function resolveSound(host: string, rules: Rule[], presets: Record<string
     return { bands: presetToBands(rule.curve), gain: clampMasterGain(rule.gain ?? 1), presetName: rule.preset || '' };
   }
   if (rule?.mode === 'preset' && rule.preset) {
-    const own = (o: object, key: string) => Object.prototype.hasOwnProperty.call(o, key);
-    const preset = own(presets, rule.preset) ? presets[rule.preset] : own(BUILTIN_PRESETS, rule.preset) ? BUILTIN_PRESETS[rule.preset] : null;
+    const preset = presetNamed(presets, rule.preset) ?? presetNamed(BUILTIN_PRESETS, rule.preset);
     if (preset) return { bands: presetToBands(preset), gain: 1, presetName: rule.preset };
   }
   return global

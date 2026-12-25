@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { METER_INIT, stepMeter, meterDb, DECAY_DB_PER_SEC, HOLD_MS, CLIP_MS, METER_POLL_MS, type MeterState } from './meter';
+import { LookaheadLimiter } from '../../public/limiter-core.js';
 
 /** Feed a run of frames at a fixed rate, the way the rAF poll does. */
 const run = (start: MeterState, peaks: number[], t0 = 1000, dt = 16) =>
@@ -73,14 +74,25 @@ describe('the held peak', () => {
   });
 });
 
-describe('clipping', () => {
-  it('latches at and above full scale', () => {
-    expect(stepMeter(METER_INIT, { peak: 1, now: 0 }).clipUntil).toBeGreaterThan(0);
-    expect(stepMeter(METER_INIT, { peak: 1.4, now: 0 }).clipUntil).toBeGreaterThan(0);
+describe('the limit warning', () => {
+  it('lights for a signal the shipped limiter is holding down', () => {
+    // The lamp waited for a peak of 1.0, which stopped being possible when the limiter shipped:
+    // the meter reads its output, and its output never passes -1 dBFS. So run the real limiter.
+    const limiter = new LookaheadLimiter(48000, 2);
+    const loud = Float32Array.from({ length: 4800 }, (_, i) => 4 * Math.sin((2 * Math.PI * 1000 * i) / 48000));
+    const out = [new Float32Array(4800), new Float32Array(4800)];
+    limiter.process([loud, loud], out);
+    const peak = out[0].reduce((m, v) => Math.max(m, Math.abs(v)), 0);
+    expect(peak).toBeLessThan(1);
+    expect(stepMeter(METER_INIT, { peak, now: 0 }).clipUntil).toBeGreaterThan(0);
   });
 
-  it('does not latch below it', () => {
-    expect(stepMeter(METER_INIT, { peak: 0.99, now: 0 }).clipUntil).toBe(0);
+  it('stays dark for a recording that peaks just short of the ceiling', () => {
+    expect(stepMeter(METER_INIT, { peak: 0.891, now: 0 }).clipUntil).toBe(0);
+  });
+
+  it('stays dark below the ceiling', () => {
+    expect(stepMeter(METER_INIT, { peak: 0.88, now: 0 }).clipUntil).toBe(0);
   });
 
   it('stays lit long enough to be seen, then clears', () => {

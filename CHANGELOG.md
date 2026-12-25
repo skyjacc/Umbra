@@ -6,6 +6,43 @@ All notable changes to Umbra EQ are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- The equalizer no longer switches off when an ad, an embedded player or any other frame loads
+  inside the page, or when the page is reloaded. The same event also forgot an explicit Stop and
+  could cancel a capture that was still starting. Moving to another site still stops capture.
+- Moving between pages of one site no longer forgets an explicit Stop or cancels a capture that is
+  still starting.
+- Clicking a graph point without moving it no longer saves anything. On a site whose rule follows a
+  preset, that click froze the rule into a copy of the preset.
+- The right mouse button, and Ctrl+click on macOS, no longer start a drag on the graph or the volume
+  fader. A drag cut short by a second finger is saved.
+- An edit made just before the tab moved to another site is saved to the site it was made on. If the
+  browser refuses that save, Umbra says so and brings the edit back the next time the popup opens,
+  unless another unsaved edit has replaced it.
+- A preset, rule, setting or reset that could not be stored is reported and taken back. A sound that
+  could not be stored stays on screen, and the next save tries again. A failed preset read keeps the
+  presets already on screen.
+- Several edits refused in a row no longer leave nothing to recover, and a Reset profile refused by the
+  browser can no longer take a rule with it.
+- "Saved for…" names the site the sound was saved for, even if the tab has moved on.
+- Preset names that could never be read back are refused instead of being reported as saved.
+- The peak meter turns red when the sound reaches the output limit. It waited for a level the limiter
+  never lets through, so the warning could not appear.
+- Rules work for `localhost` and other one-word hosts, and "Save for this site" writes a pattern that
+  matches for them and for IP addresses.
+- Rule patterns typed with `www.` or a port (`www.youtube.com`, `localhost:3000`) match, and `bbc.`
+  covers `bbc.co.uk`. The first matching rule still wins, so check the order if you have both.
+- Internal pages of Brave, Vivaldi and other Chromium browsers are reported as not capturable.
+- Long notices wrap instead of being cut off. Preset hide and delete buttons have names for screen
+  readers, and import errors are translated.
+- The Guide describes both resets correctly, and the Russian wording is consistent.
+
+### Changed
+
+- Updated Vite and transitive build dependencies to clear the published security advisories.
+- Tests run on Node 25 and newer, and the UI check waits for the layout to settle after a resize.
+
 ## [2.5.0] — 2026-11-08
 
 Prepared release candidate. Chrome Web Store publication is tracked separately in

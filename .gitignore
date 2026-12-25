@@ -3,20 +3,26 @@ dist/
 
 # Tooling / dev
 node_modules/
-.playwright-mcp/
+# Hidden folders are local tool settings, except the one GitHub reads.
+.*/
+!.github/
 *.log
 scratchpad/
 
 # Private/local notes — do not publish in repo or store package.
 # HANDOFF.md, STORE_LISTING.md and docs/AUDIT.md used to live here and now live in the private
 # umbra-internal repository — they describe internal development, not the shipped product.
-MONETIZATION.md
-Chat.md
-ENGINE_STUDY.md
-
-# Claude Code working files — local tooling, not project docs
-CLAUDE.md
-.claude/
+# Any other .md in the root is a private note too: a new public document has to be listed here.
+/*.md
+!/CHANGELOG.md
+!/CONTRIBUTING.md
+!/DEPLOY.md
+!/FIREFOX_PORT.md
+!/PRIVACY.md
+!/PROJECT.md
+!/README.md
+!/README.ru.md
+!/THIRD-PARTY-NOTICES.md
 graphify-out/
 
 # Dev-only screenshots & scratch
@@ -26,9 +32,6 @@ test/*.png
 # Design exploration mockups (kept on disk for reference, not shipped)
 mockups/
 docs/redesign/
-
-# Local audit evidence, backups, downloaded references and private analytics
-.audit/
 
 # OS cruft
 Thumbs.db

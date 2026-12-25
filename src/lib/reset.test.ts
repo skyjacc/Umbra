@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { planResetProfile, makeResetSnapshot, applyUndoReset, hasDiscardableChanges, resetControls, type ResetSnapshot } from './reset';
+import { planResetProfile, makeResetSnapshot, applyUndoReset, type ResetSnapshot } from './reset';
 import type { RestoreWriters } from './reset-changes';
 import type { Rule } from './rules';
 import type { Band } from './audio';
@@ -105,51 +105,6 @@ describe('makeResetSnapshot', () => {
     const s = makeResetSnapshot(preset, null);
     expect(s.rules[0].curve).toBeUndefined();
     expect(s.rules[0].preset).toBe('Vocal');
-  });
-});
-
-describe('hasDiscardableChanges', () => {
-  it('is true while a drag preview is showing', () => {
-    expect(hasDiscardableChanges({ previewSource: 'drag', dirty: false })).toBe(true);
-  });
-
-  it('is FALSE while bypass is on, however long it lasts', () => {
-    // Bypass is not an edit: the stored sound is simply not being applied. Counting it would put a
-    // "discard your change" button next to the bypass toggle, doing the same thing under a name
-    // that describes something else.
-    expect(hasDiscardableChanges({ previewSource: 'bypass', dirty: false })).toBe(false);
-  });
-
-  it('is true while an edit is waiting to be written', () => {
-    expect(hasDiscardableChanges({ previewSource: null, dirty: true })).toBe(true);
-  });
-
-  it('is false when everything on screen is already stored', () => {
-    expect(hasDiscardableChanges({ previewSource: null, dirty: false })).toBe(false);
-  });
-});
-
-describe('resetControls — placement contract', () => {
-  it('offers Reset changes in the main row only for a real edit', () => {
-    expect(resetControls({ previewSource: 'drag', dirty: false }).changesInMainRow).toBe(true);
-    expect(resetControls({ previewSource: null, dirty: true }).changesInMainRow).toBe(true);
-    expect(resetControls({ previewSource: 'bypass', dirty: false }).changesInMainRow).toBe(false);
-    expect(resetControls({ previewSource: null, dirty: false }).changesInMainRow).toBe(false);
-  });
-
-  it('keeps Reset profile in More in every state', () => {
-    for (const s of [
-      { previewSource: 'drag' as const, dirty: true },
-      { previewSource: 'bypass' as const, dirty: false },
-      { previewSource: null, dirty: false }
-    ]) {
-      expect(resetControls(s).profileInMore).toBe(true);
-    }
-  });
-
-  it('never puts the destructive reset where the harmless one lives', () => {
-    const shape = Object.keys(resetControls({ previewSource: null, dirty: false }));
-    expect(shape).toEqual(['changesInMainRow', 'profileInMore']);
   });
 });
 

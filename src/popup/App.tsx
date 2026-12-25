@@ -13,6 +13,7 @@ import { useT, useLang } from './i18n';
 import { applyThemeId, applyCustomHue, type ThemeId } from './theme';
 import { hasChrome } from '@/lib/engine-io';
 import { BUILTIN_ORDER } from '@/lib/builtins';
+import { presetNamed } from '@/lib/presets';
 import { showsGraph, offersCapture, type CaptureUIState } from '@/lib/capture-state';
 
 const THEMES = ['eclipse', 'nocturne', 'aurora', 'solar'] as const;
@@ -95,7 +96,7 @@ export default function App() {
 
   const names = Object.keys(eng.presets).sort();
   // Built-ins shown first; a user preset of the same name shadows its built-in.
-  const visibleBuiltins = BUILTIN_ORDER.filter((n) => !hiddenBuiltins.includes(n) && !eng.presets[n]);
+  const visibleBuiltins = BUILTIN_ORDER.filter((n) => !hiddenBuiltins.includes(n) && !presetNamed(eng.presets, n));
   const hideBuiltin = (n: string) =>
     setHiddenBuiltins((h) => {
       const nx = [...h, n];
@@ -114,7 +115,7 @@ export default function App() {
       /* ignore */
     }
   };
-  const saveLabel = presetName && eng.presets[presetName] ? tr('presets.update') : tr('presets.save');
+  const saveLabel = presetNamed(eng.presets, presetName.trim()) ? tr('presets.update') : tr('presets.save');
   const fsHref = hasChrome() ? chrome.runtime.getURL('src/popup/index.html') : '#';
 
   const doSave = () => {
@@ -130,7 +131,7 @@ export default function App() {
     if (!f) return;
     const r = new FileReader();
     r.onload = (e) => eng.importPresets(String(e.target?.result || ''));
-    r.onerror = () => eng.showNotice(tr('note.importFailed', { err: 'could not read the file' }));
+    r.onerror = () => eng.showNotice(tr('note.importFailed', { err: tr('importError.unreadable') }));
     r.readAsText(f);
     if (fileRef.current) fileRef.current.value = '';
   };
@@ -172,7 +173,7 @@ export default function App() {
       >
         {eng.notice.text && (
           <div className="pointer-events-auto flex max-w-full items-center gap-2 rounded-xl border border-border bg-card px-3 py-2 text-xs text-foreground shadow-lg">
-            <span className="min-w-0 truncate">{eng.notice.text}</span>
+            <span className="min-w-0 text-pretty [overflow-wrap:anywhere]">{eng.notice.text}</span>
             {/* Only the notice that ARMED an undo offers one. The button used to be gated on the
                 slot alone, so any later unrelated notice inherited a live Undo. */}
             {eng.notice.undo && eng.canUndoReset && (
@@ -421,10 +422,6 @@ export default function App() {
                 </span>
               </Button>
             )}
-            {/* No reset button here at all. The destructive one lives in More; the harmless one
-                would need a state that does not exist yet — a drag auto-commits, so "there is an
-                unsaved edit to discard" survives only the ~200ms debounce. It comes back in the
-                Bypass PR, where a preview persists for as long as the user leaves it on. */}
           </div>
         </section>
 
@@ -458,12 +455,13 @@ export default function App() {
                     (n === eng.activePreset ? 'border-primary bg-accent/15' : 'border-accent/30 bg-accent/[.08] hover:border-accent/50')
                   }
                 >
-                  <button className="min-w-0 truncate text-foreground preset-apply" title={n} onClick={() => eng.applyPreset(n)}>
+                  <button className="min-w-0 truncate text-foreground preset-apply" title={n} aria-pressed={n === eng.activePreset} onClick={() => eng.applyPreset(n)}>
                     {n}
                   </button>
                   <button
                     className="flex size-6 shrink-0 items-center justify-center rounded-full text-muted-foreground/50 transition-colors hover:bg-white/10 hover:text-foreground"
-                    title={tr('presets.hideTitle')}
+                    title={tr('presets.hideTitle', { name: n })}
+                    aria-label={tr('presets.hideTitle', { name: n })}
                     onClick={() => hideBuiltin(n)}
                   >
                     <X className="size-3" />
@@ -479,12 +477,13 @@ export default function App() {
                     (n === eng.activePreset ? 'border-primary bg-accent/15' : 'border-border bg-white/[.06] hover:border-input')
                   }
                 >
-                  <button className="min-w-0 truncate text-foreground preset-apply" title={n} onClick={() => eng.applyPreset(n)}>
+                  <button className="min-w-0 truncate text-foreground preset-apply" title={n} aria-pressed={n === eng.activePreset} onClick={() => eng.applyPreset(n)}>
                     {n}
                   </button>
                   <button
                     className="flex size-6 shrink-0 items-center justify-center rounded-full text-muted-foreground/70 hover:bg-destructive/20 hover:text-destructive"
                     title={tr('presets.deleteTitle', { name: n })}
+                    aria-label={tr('presets.deleteTitle', { name: n })}
                     onClick={() => eng.deletePreset(n)}
                   >
                     <Trash2 className="size-3" />

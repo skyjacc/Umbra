@@ -4,6 +4,13 @@ import { NUM_FILTERS, DEFAULT_FREQUENCIES, DEFAULT_Q, clampFreq, clampGainDb, cl
 
 export const UNSAFE_KEYS = ['__proto__', 'prototype', 'constructor'];
 
+/** Every reader drops these names, so accepting one would report a save nobody can ever load. */
+export const isPresetName = (name: string): boolean => !!name.trim() && !UNSAFE_KEYS.includes(name);
+
+/** Look a preset up by a name the user typed: `presets['toString']` would find Object's method. */
+export const presetNamed = (presets: Record<string, PresetBands>, name: string): PresetBands | null =>
+  Object.prototype.hasOwnProperty.call(presets, name) ? presets[name] : null;
+
 export interface PresetBands {
   frequencies: number[];
   gains: number[];
@@ -52,7 +59,8 @@ export function normalizePresets(raw: any): Record<string, PresetBands> {
   if (raw.frequencies || raw.freqs || raw.f) {
     const bands = coerceBands(raw);
     if (bands) {
-      out[raw.name || raw.title || 'Imported'] = bands;
+      const name = String(raw.name || raw.title || 'Imported');
+      if (!UNSAFE_KEYS.includes(name)) out[name] = bands;
       return out;
     }
   }

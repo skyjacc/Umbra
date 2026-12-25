@@ -57,38 +57,6 @@ export function makeResetSnapshot(rules: Rule[], global: { bands: Band[]; gain: 
 }
 
 /**
- * True when there is an EDIT to discard.
- *
- * Keyed on what the preview IS, not merely that one exists. A drag preview is an alternative state
- * the user built and might want to throw away. A bypass preview is the opposite: the stored EQ is
- * simply not being applied for a moment, so there is nothing to discard — offering to would put a
- * second control next to the bypass toggle doing the same thing under a misleading name.
- */
-export function hasDiscardableChanges(input: { previewSource: 'drag' | 'bypass' | null; dirty: boolean }): boolean {
-  return input.previewSource === 'drag' || input.dirty;
-}
-
-/**
- * Where each reset is allowed to appear.
- *
- * The rule this encodes: one position in the UI must not change what it does depending on state.
- * The tempting alternative — a single button that says "Reset changes" while an edit is pending and
- * "Reset profile" otherwise — puts a destructive action under the muscle memory built for a
- * harmless one. So the two live in different places, permanently, and the harmless one simply is
- * not there when it has nothing to do.
- */
-export interface ResetControls {
-  /** Main action row. Present only while there is an edit to discard. */
-  changesInMainRow: boolean;
-  /** Always in the More view, never in the main row, whatever the state. */
-  profileInMore: boolean;
-}
-
-export function resetControls(input: { previewSource: 'drag' | 'bypass' | null; dirty: boolean }): ResetControls {
-  return { changesInMainRow: hasDiscardableChanges(input), profileInMore: true };
-}
-
-/**
  * Put back exactly what a Reset profile overwrote, and only then let the caller call it done.
  *
  * The order is rules first: the rule is the thing Reset profile DELETED, and the snapshot is the

@@ -95,6 +95,11 @@ describe('presets', () => {
     expect(({} as Record<string, unknown>).frequencies).toBeUndefined();
     expect(Object.keys(p)).not.toContain('__proto__');
   });
+  it('drops a single preset whose name no reader accepts', () => {
+    // Counted as imported, it would be reported as saved and then never appear.
+    expect(Object.keys(normalizePresets({ name: 'constructor', frequencies: [20], gains: [1], qs: [0.7] }))).toHaveLength(0);
+  });
+
   it('garbage -> empty', () => expect(Object.keys(normalizePresets('nope' as unknown))).toHaveLength(0));
   it('null -> empty', () => expect(Object.keys(normalizePresets(null))).toHaveLength(0));
   it('coerceBands clamps out-of-range', () => {

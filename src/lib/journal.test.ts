@@ -7,7 +7,6 @@ import {
   fingerprintsEqual,
   planReplay,
   JOURNAL_VERSION,
-  type EditJournal,
   type JournalTarget
 } from './journal';
 import type { PresetBands } from './presets';

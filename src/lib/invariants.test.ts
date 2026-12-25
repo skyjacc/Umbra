@@ -21,7 +21,6 @@ import resetChangesSrc from './reset-changes.ts?raw';
 // separate pieces of content moved the window before it was written down.
 import { readFileSync } from 'node:fs';
 const cssSrc = readFileSync(new URL('../popup/index.css', import.meta.url), 'utf8');
-import deploySrc from '../../DEPLOY.md?raw';
 
 // Guards three hand-maintained invariants so they can't silently drift:
 //  1. the six-place version / BUILD bump (a mismatch makes the popup show "STALE — reload"),
@@ -660,6 +659,19 @@ describe('cross-file invariants', () => {
     const inRu = new Set(ru);
     expect(en.filter((k) => !inRu.has(k)), 'keys in en but missing from ru').toEqual([]);
     expect(ru.filter((k) => !inEn.has(k)), 'keys in ru but missing from en').toEqual([]);
+  });
+
+  it('every i18n key the popup asks for exists, and every key it has is asked for', () => {
+    // t() answers an unknown key with the key itself, so a typo ships as "note.savd" on screen.
+    const sources = Object.values(import.meta.glob<string>(['../popup/**/*.{ts,tsx}', './band-input.ts', './audio.ts'], { query: '?raw', import: 'default', eager: true }));
+    const text = sources.filter((src) => src !== i18nSrc).join('\n');
+    const keys = new Set(localeKeys(i18nSrc, 'en'));
+    const namespaces = [...new Set([...keys].map((k) => k.split('.')[0]))].join('|');
+    const asked = new Set([...text.matchAll(new RegExp(`'((?:${namespaces})\\.[\\w.]*)'`, 'g'))].map((m) => m[1]));
+    // Built from a value at runtime: nav.<view>, engine.<status>, importError.<code>, eq.band<field>.
+    const prefixes = [...asked].filter((k) => k.endsWith('.')).concat('nav.', 'eq.band');
+    expect([...asked].filter((k) => !keys.has(k) && !prefixes.includes(k)), 'asked for but not translated').toEqual([]);
+    expect([...keys].filter((k) => !asked.has(k) && !prefixes.some((p) => k.startsWith(p))), 'translated but never shown').toEqual([]);
   });
 
   it('en and ru use the same {placeholders} in every string', () => {

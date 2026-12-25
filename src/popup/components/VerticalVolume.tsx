@@ -36,7 +36,7 @@ function VerticalVolumeImpl({
     onGain(dbToMasterGain(d));
   };
   const down = (e: React.PointerEvent) => {
-    if (!editable) return;
+    if (!editable || e.button !== 0 || e.ctrlKey) return;
     dragging.current = true;
     try {
       (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
