@@ -150,7 +150,7 @@ describe('worker capture lifecycle', () => {
 
   it.each([
     [{ url: 'https://other.com/two', status: 'loading' }, { id: 1 }],
-    [{ status: 'loading' }, { id: 1, url: 'https://example.com/one' }]
+    [{ status: 'loading' }, { id: 1 }] // access to the new page is gone, so its address is hidden
   ])('stops capture when the destination origin changes or cannot be established', async (info, tab) => {
     captured = [{ id: 1, url: 'https://example.com/one', host: 'example.com' }];
     handlers.updated(1, info, tab); await flush();
@@ -169,4 +169,99 @@ describe('worker capture lifecycle', () => {
     expect(messages.some(m => m.type === 'startCapture')).toBe(false);
     expect(chromeMock.tabCapture.getMediaStreamId).not.toHaveBeenCalled();
   });
+
+  // Chrome reports status 'loading' when ANY frame commits, so ads and embedded players do it too.
+  // Recorded in Chromium 156: info has no url, and tab.url is the unchanged page address.
+  const frameLoad = [1, { status: 'loading' }, { id: 1, url: 'https://example.com/one' }];
+
+  it('keeps the equalizer running when only an embedded frame or a reload commits', async () => {
+    captured = [{ id: 1, url: 'https://example.com/one', host: 'example.com' }];
+    handlers.updated(...frameLoad); await flush();
+    expect(messages.some(m => m.type === 'stopCapture')).toBe(false);
+    expect(messages.some(m => m.type === 'captureInterrupted')).toBe(false);
+  });
+
+  it('still stops when a cross-origin page replaces the document an ad was loading in', async () => {
+    captured = [{ id: 1, url: 'https://example.com/one', host: 'example.com' }];
+    handlers.updated(...frameLoad); await flush();
+    handlers.updated(1, { status: 'loading', url: 'https://other.com/' }, { id: 1, url: 'https://other.com/' }); await flush();
+    expect(messages).toContainEqual({ target: 'offscreen', type: 'stopCapture', tabId: 1 });
+  });
+
+  it('does not forget that the user stopped a tab when an embedded frame loads', async () => {
+    handlers.message({ target: 'bg', type: 'stopCapture', tabId: 1 }, {}, vi.fn()); await flush();
+    handlers.updated(...frameLoad); await flush();
+    expect(session.stoppedTabs).toEqual([1]);
+  });
+
+  it('remembers Stop while the user moves around the same site, and forgets it on another', async () => {
+    chromeMock.tabs.get = vi.fn(async () => structuredClone(active));
+    handlers.message({ target: 'bg', type: 'stopCapture', tabId: 1 }, {}, vi.fn()); await flush();
+    handlers.updated(1, { url: 'https://example.com/two' }, { id: 1, url: 'https://example.com/two' }); await flush();
+    expect(session.stoppedTabs).toEqual([1]);
+    handlers.updated(1, { status: 'loading', url: 'https://other.com/' }, { id: 1, url: 'https://other.com/' }); await flush();
+    expect(session.stoppedTabs).toEqual([]);
+  });
+
+  it('keeps Stop on the same site after the worker restarts, without storing the site', async () => {
+    chromeMock.tabs.get = vi.fn(async () => structuredClone(active));
+    handlers.message({ target: 'bg', type: 'stopCapture', tabId: 1 }, {}, vi.fn()); await flush();
+    expect(JSON.stringify(session)).not.toContain('example.com');
+    vi.resetModules();
+    // @ts-expect-error The worker has no generated declaration file.
+    await import('./background.js'); await flush();
+    handlers.updated(1, { url: 'https://example.com/two' }, { id: 1, url: 'https://example.com/two' }); await flush();
+    expect(session.stoppedTabs).toEqual([1]);
+    handlers.updated(1, { status: 'loading' }, { id: 1 }); await flush(); // another site: address hidden
+    expect(session.stoppedTabs).toEqual([]);
+  });
+
+  it.each([['https://example.com/one#t=5', true], ['https://other.com/', false]])('while a capture is starting, moving to %s keeps it: %s', async (url, kept) => {
+    let finish!: (value: any) => void;
+    chromeMock.storage.sync.get.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    handlers.command('toggle-eq'); await flush();
+    handlers.updated(1, { url }, { id: 1, url }); await flush();
+    finish({ RULES: [] }); await flush();
+    expect(messages.some(m => m.type === 'startCapture')).toBe(kept);
+  });
+
+  it('does not stop a capture the engine is still opening when the address changes on the same site', async () => {
+    handlers.command('toggle-eq'); await flush();
+    expect(messages.some(m => m.type === 'startCapture')).toBe(true);
+    handlers.updated(1, { url: 'https://example.com/two' }, { id: 1, url: 'https://example.com/two' }); await flush();
+    expect(messages.some(m => m.type === 'stopCapture')).toBe(false);
+  });
+
+  it('keeps capture when a local file changes its hash, and through the next file', async () => {
+    captured = [{ id: 1, url: 'file:///music/a.html', host: '' }];
+    for (const url of ['file:///music/a.html#track2', 'file:///music/b.mp3']) { handlers.updated(1, { url }, { id: 1, url }); await flush(); }
+    expect(messages.some(m => m.type === 'stopCapture')).toBe(false);
+  });
+
+  it('describes the latest address when two changes overlap', async () => {
+    handlers.command('toggle-eq'); await flush();
+    captured = [{ id: 1, url: 'https://example.com/one', host: 'example.com' }];
+    let finish!: (value: any) => void;
+    chromeMock.storage.sync.get.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    for (const url of ['https://example.com/two', 'https://example.com/three']) { handlers.updated(1, { url }, { id: 1, url }); await flush(); }
+    finish({ RULES: [] }); await flush();
+    expect(messages.filter(m => m.type === 'applySettings').map(m => m.tab.url)).toEqual(['https://example.com/three']);
+  });
+
+  it('does not drop a starting capture when an embedded frame loads', async () => {
+    let finish!: (value: any) => void;
+    chromeMock.storage.sync.get.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    handlers.command('toggle-eq'); await flush();
+    handlers.updated(...frameLoad); await flush();
+    finish({ RULES: [] }); await flush();
+    expect(messages.some(m => m.type === 'startCapture')).toBe(true);
+  });
+
+  it.each(['chrome://settings/', 'brave://settings/', 'vivaldi://newtab/', 'chrome-search://local-ntp/', 'view-source:https://example.com/', 'about:blank', ''])(
+    'reports %s as a page that cannot be captured', async (url) => {
+      active = { id: 1, url, title: '' };
+      handlers.command('toggle-eq'); await flush();
+      expect(messages).toContainEqual({ type: 'captureSkipped', reason: 'uncapturable', tabId: 1 });
+      expect(messages.some(m => m.type === 'startCapture')).toBe(false);
+    });
 });

@@ -1,5 +1,7 @@
 # 2.5.0 release validation
 
+**Update 2026-12-25:** the public listing shows 2.5.0, updated 2026-11-09. The record below is kept as written before publication.
+
 **Status recorded 2026-11-09 (Europe/Moscow):** 2.5.0 submitted to Chrome Web Store and awaiting review. The public version remains 2.4.1; approval and publication of 2.5.0 are not claimed.
 
 ## Exact package and real-site checks — 2026-11-09

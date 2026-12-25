@@ -8,6 +8,21 @@ import { chromium } from 'playwright';
 // Runs the built extension in an isolated profile. This exercises its real editor,
 // storage and worker, but does not claim toolbar gesture/tabCapture coverage.
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+
+// setViewportSize resolves before the page has laid out at the new size, and the graph then redraws
+// itself from a ResizeObserver. Coordinates measured in between miss the dot, so wait for the page to
+// have the new width and for the graph and its dots to hold still.
+async function settledBox(page, graph, width) {
+  await page.waitForFunction(w => innerWidth === w && document.documentElement.scrollWidth === w, width);
+  let last = '';
+  for (let i = 0; i < 100; i++) {
+    const now = JSON.stringify([await graph.boundingBox(), await graph.locator('[role="slider"]').nth(4).boundingBox()]);
+    if (now === last) return graph.boundingBox();
+    last = now;
+    await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+  }
+  throw new Error('graph layout did not settle after a resize');
+}
 const profilePrefix = path.join(tmpdir(), 'umbra-ui-');
 const profile = await mkdtemp(profilePrefix);
 let context;
@@ -41,7 +56,7 @@ try {
   // Editing must follow SVG coordinates after a resize, not raw screen pixels.
   for (const width of [1280, 480]) {
     await page.setViewportSize({ width, height: 900 });
-    const box = await graph.boundingBox();
+    const box = await settledBox(page, graph, width);
     const dot = await graph.locator('[role="slider"]').nth(4).boundingBox();
     await page.mouse.move(dot.x + dot.width / 2, dot.y + dot.height / 2);
     await page.mouse.down();
@@ -56,9 +71,9 @@ try {
   }
 
   await page.locator('[data-tab="presets"]').click();
-  for (let i = 0; i < 4; i++) await page.getByRole('button', { name: 'Hide (restore below)', exact: true }).first().click();
+  for (let i = 0; i < 4; i++) await page.getByRole('button', { name: /^Hide ".+" \(restore below\)$/ }).first().click();
   await page.getByRole('button', { name: 'Restore built-ins', exact: true }).click();
-  assert.equal(await page.getByRole('button', { name: 'Hide (restore below)', exact: true }).count(), 4);
+  assert.equal(await page.getByRole('button', { name: /^Hide ".+" \(restore below\)$/ }).count(), 4);
   const longName = 'My headphone profile for music and films — a very long preset name that must fit';
   await page.getByPlaceholder('Name a preset…').fill(longName);
   await page.getByRole('button', { name: '+ Save', exact: true }).click();

@@ -40,7 +40,12 @@
     "tailwindcss": "^3.4.19",
     "tailwindcss-animate": "^1.0.7",
     "typescript": "^5.6.3",
-    "vite": "^7.3.7",
+    "vite": "^7.3.8",
     "vitest": "^4.1.12"
+  },
+  "overrides": {
+    "@crxjs/vite-plugin": {
+      "node-html-parser": "^9.0.23"
+    }
   }
 }

@@ -5,11 +5,12 @@ stands**. For narrower docs see the [Documentation index](#15-documentation-inde
 
 - **Name:** Umbra EQ — Equalizer & Bass Boost
 - **Type:** Browser extension, Manifest V3 (Chromium: Chrome, Edge, Opera)
-- **Source version:** 2.5.0, release ready (see `CHANGELOG.md` and §11)
+- **Source version:** 2.5.0, with unreleased fixes on top (see `CHANGELOG.md` and §11)
 - **License:** MIT (author: skyjacc) — see `LICENSE`
-- **Status as of 2026-11-09 (Europe/Moscow):** 2.5.0 submitted to Chrome Web Store; awaiting review.
-  The [public Chrome Web Store listing](https://chromewebstore.google.com/detail/plkncppcgglcjdkmcdeajhbfccbnnoee)
-  remains on **2.4.1**. Automatic publication is off; 2.5.0 requires manual publication after approval.
+- **Status as of 2026-12-25:** the
+  [public Chrome Web Store listing](https://chromewebstore.google.com/detail/plkncppcgglcjdkmcdeajhbfccbnnoee)
+  shows **2.5.0**, updated 2026-11-09. The GitHub release for 2.5.0 is still a draft, so
+  `releases/latest` serves 2.4.1.
   Public repository: `skyjacc/Umbra`. A source version, GitHub
   release or uploaded ZIP does not establish store publication. See §13 for remaining checks.
 
@@ -50,7 +51,8 @@ control together. Capture availability depends on the browser and media source.
 - **Bass boost** + **master volume** (−50 dB … +20 dB, amplitude dB).
 - **Output limiter** — one shared stereo AudioWorklet after all tab chains, with 5 ms
   lookahead and a −1 dBFS sample-peak ceiling. This is not a true-peak limiter.
-- **Output peak meter** — common stereo output after limiting; the FFT remains per tab.
+- **Output peak meter** — common stereo output after limiting, red while the limiter is holding
+  it down; the FFT remains per tab.
 - **Auto Gain** — optional EQ-based compensation, off by default. It does not measure
   source loudness or automatically normalize different videos; see §13.
 - **Reset changes / Save for this site / Bypass** — restore the opening sound, save a
@@ -106,9 +108,9 @@ only builds/holds per-tab chains and echoes status + FFT. The **popup** holds th
 profile + rules, resolves each captured tab (`resolvedFor`: **rule → global profile →
 flat**), and pushes the bands via `applySettings`. The service worker uses the same stored-sound
 resolver to supply initial settings when capture starts, including keyboard shortcuts with no
-popup open. Cross-site navigation stops the old capture until a fresh user gesture. Do NOT reintroduce rule/preset
-resolution into the engine — it would silently no-op (no storage). See the invariants in
-`CLAUDE.md`.
+popup open. Cross-site navigation stops the old capture until a fresh user gesture; a reload or a frame
+loading inside the page does not. Do NOT reintroduce rule/preset resolution into the engine — it would
+silently no-op (no storage).
 
 **State rule — every applied sound must have a path to storage.** Anything pushed to the audio
 engine is either already persisted or has a *guaranteed* commit path. Live audio and persistence are
@@ -148,12 +150,12 @@ or an inline **curve** + gain). Patterns (dots are markers, `src/lib/rules.ts`):
 | `youtube.` | registrable name + any TLD, no subdomains (`youtube.com`, `youtube.gg`) |
 | `.youtube.` | name anywhere: subdomains + any TLD (`music.youtube.com`) |
 | `.youtube.com` | any subdomain, fixed TLD |
-| `soundcloud` | bare word ≡ `soundcloud.` |
+| `soundcloud` | bare word ≡ `soundcloud.`, or a host that is only that word (`localhost`, `nas`) |
 
 A rule may hold several patterns (OR); the **first enabled rule whose any pattern
-matches wins**. A leading `www.` is normalized away so `www.site` and `site` are one.
-Caveat: label-based, no Public Suffix List — multi-part TLDs (`.co.uk`) match
-approximately. Rules live in one ordered `sync` array (`RULES`) so first-match order is
+matches wins**. A leading `www.` and a port are ignored, so `www.site`, `site:8080` and `site`
+are one. Caveat: label-based, no Public Suffix List — common two-part country endings
+(`.co.uk`, `.com.br`) count as one ending, rarer ones do not. Rules live in one ordered `sync` array (`RULES`) so first-match order is
 preserved; ids use `crypto.randomUUID()`.
 
 ## 6. Storage & persistence
@@ -167,7 +169,8 @@ preserved; ids use `crypto.randomUUID()`.
 - **`chrome.storage.session`** (service worker) — `stoppedTabs`: the ids of tabs the user
   explicitly **Stopped**. In-memory only would not survive an MV3 service-worker eviction
   (~30 s idle), so a Stop would be silently undone the next time the popup auto-EQs the
-  tab; the SW hydrates the Set on cold start before deciding. Cleared on browser restart.
+  tab; the SW hydrates them on cold start before deciding. Forgotten when the tab leaves the
+  site or the browser restarts. The site itself is kept in memory only, never stored.
 - **`localStorage`** (per-install, shared by the popup and the onboarding page — same
   `chrome-extension://` origin) — UI prefs: `THEME`, `THEME_HUE`, `SHOW_VISUALIZER`,
   `SHOW_ROLES`, `HIDDEN_BUILTINS`, and `UMBRA_LANG` (the RU/EN choice behind the §3
@@ -287,10 +290,8 @@ State/runtime fixes cover stale capture completions, offscreen recovery, pending
 storage-read failures and conflicting save/reset/undo operations. EN/RU store metadata
 and descriptions are prepared. These are implementation facts, not store-review approval.
 
-**Published:** the Chrome Web Store listing remains on **2.4.1**. On 2026-11-09
-(Europe/Moscow), the dashboard confirmed submission of **2.5.0** and showed
-**Awaiting review**. Automatic publication was unchecked before submission. This is
-not approval or publication of 2.5.0.
+**Published:** the Chrome Web Store listing shows **2.5.0**, updated 2026-11-09 (checked
+2026-12-25). The GitHub release for 2.5.0 is still a draft.
 
 **Real-site validation, 2026-11-09:** the production ZIP with SHA-256
 `1e277e2921368937a27d79664aefbae07cf1046ecf6761fdca79cab4018b374c` was exercised in official
@@ -315,10 +316,9 @@ and applied before the common limiter without changing the stored master gain. I
 estimate, not measured loudness matching; an engaged limiter can reduce its audible effect.
 
 **Pending / optional:**
-1. After approval, **publish manually within 30 days**, as warned by the submission UI,
-   then verify the public version and EN/RU listing. See
-   [`docs/store/README.md`](docs/store/README.md). Additional languages remain optional;
-   current aggregate store metrics do not establish which acquisition source caused growth.
+1. Publish the draft GitHub release for 2.5.0, then release the fixes under `[Unreleased]`
+   (see [`DEPLOY.md`](DEPLOY.md)). Additional store languages remain optional; current aggregate
+   store metrics do not establish which acquisition source caused growth.
 2. Record a demo of the shipped UI if needed; do not use the withdrawn redesign as a release asset.
 3. Prepare Edge Add-ons + Opera listings if pursuing those stores; complete their current
    privacy/data-use forms from actual behavior, including the local-audio / browser-sync distinction.
@@ -335,7 +335,7 @@ ideas are not implemented or part of this release; no paid tier is being announc
 - Show Auto Gain state and compensation beside the master control. Both now use amplitude dB;
   the stored master must remain unchanged.
 - User-configurable graph keyboard shortcuts, with the Guide kept in sync.
-- Review custom-hue theme persistence and redundant writes on a pointer click with no movement.
+- Review custom-hue theme persistence.
 - Continue measuring popup layout during Reset/Undo and other dynamic states.
 
 The 2.5.0 audit adds graph focus styles and behavioral hook/background tests. Earlier notes
@@ -354,6 +354,5 @@ that deferred those fixes or described the old half-scale master dB readout are 
 | `docs/store/README.md` | Prepared EN/RU listing copy, privacy fields and asset brief | yes |
 | `docs/DESIGN.md` | Retained original UI and current screenshots | yes |
 | `FIREFOX_PORT.md` | Deferred Firefox content-script architecture | yes |
-| `CLAUDE.md` | Agent build instructions + hard invariants | yes |
 | `LICENSE` + `public/fonts/OFL-*.txt` | App (MIT) + font licenses | yes |
 | Handoff · audit log | Internal development notes | **private** (`umbra-internal`) |

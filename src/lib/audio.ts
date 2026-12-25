@@ -49,8 +49,6 @@ export const clampMasterGain = (g: number) => {
 };
 
 // Pixel clamps that neutralize NaN and keep dots inside + grabbable.
-export const clampX = (x: number) => (Number.isFinite(x) ? Math.max(6, Math.min(EQ_W - 6, x)) : 6);
-export const clampY = (y: number) => (Number.isFinite(y) ? Math.max(6, Math.min(EQ_H - 6, y)) : EQ_H / 2);
 
 // Signed, compact dB readout for the volume strip: 0 / +3 / -2.
 export const gainDbText = (g: number): string => {

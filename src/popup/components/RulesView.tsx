@@ -38,6 +38,8 @@ function RulesViewImpl({
   const tr = useT();
   const [guide, setGuide] = useState(false);
   const presetNames = Object.keys(presets).sort();
+  // The host sits mid-sentence in both languages; split there rather than building HTML around it.
+  const [before, after] = tr('rules.ruleForUsing', { host: '\n' }).split('\n');
 
   const addBlank = () =>
     onAdd({ id: newRuleId(), patterns: [], mode: 'preset', preset: presetNames[0] || BUILTIN_ORDER[0], enabled: true });
@@ -59,10 +61,11 @@ function RulesViewImpl({
 
       {activeHost && (
         <div className="rounded-xl bg-white/[.05] p-3 [box-shadow:var(--shadow-border)]">
-          <div
-            className="mb-2 text-[12px] text-muted-foreground text-pretty"
-            dangerouslySetInnerHTML={{ __html: tr('rules.ruleForUsing', { host: `<b class="text-foreground">${escapeHtml(activeHost)}</b>` }) }}
-          />
+          <div className="mb-2 text-[12px] text-muted-foreground text-pretty [overflow-wrap:anywhere]">
+            {before}
+            <b className="text-foreground">{activeHost}</b>
+            {after}
+          </div>
           <div className="flex gap-1.5">
             <button onClick={() => onQuickAdd('exact')} className={chip} title={tr('rules.quickExactTip')}>
               {tr('rules.quickExact')}
@@ -152,7 +155,7 @@ function RuleCard({
           onBlur={commitPatterns}
           onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()}
           placeholder={tr('rules.placeholder')}
-          aria-label={tr('rules.placeholder')}
+          aria-label={tr('rules.patternLabel')}
           spellCheck={false}
           className="min-w-0 flex-1 rounded-lg border border-border bg-black/25 px-2.5 py-1.5 font-mono text-[11.5px] text-foreground outline-none placeholder:text-muted-foreground/60 focus:border-primary"
         />
@@ -219,8 +222,4 @@ function GuidePanel() {
       <p className="mt-1.5 text-[10.5px] text-muted-foreground text-pretty">{tr('guide.applyNote')}</p>
     </div>
   );
-}
-
-function escapeHtml(s: string) {
-  return s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c] as string);
 }

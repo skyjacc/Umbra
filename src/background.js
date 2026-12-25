@@ -9,7 +9,7 @@ const BUILD = '2.5.0'; // keep in sync with offscreen.js / src/lib/engine-io.ts 
 // --- Logging: ring buffer + console, for one-click diagnostics export. ---
 const DEBUG = false; // flip to true only for local diagnostics
 const LOG = [];
-const _ts = () => new Date().toISOString().substr(11, 12);
+const _ts = () => new Date().toISOString().slice(11, 23);
 const _fmt = (x) => {
   try {
     return typeof x === 'object' ? JSON.stringify(x) : String(x);
@@ -28,21 +28,24 @@ self.addEventListener('unhandledrejection', (e) => dlog('UNHANDLED_REJECTION', e
 const OFFSCREEN_PATH = 'offscreen.html';
 
 // Tabs the user explicitly Stopped — auto-capture (open popup = EQ the tab) must NOT re-EQ
-// these, or Stop would be undone every time the popup reopens. Cleared on manual EQ / navigate.
+// these, or Stop would be undone every time the popup reopens. Cleared on manual EQ and on leaving
+// the site.
 // Persisted to chrome.storage.session so an MV3 service-worker eviction (which clears the
 // in-memory Set after ~30s idle) can't silently re-EQ a Stopped tab. `stoppedReady` gates the
 // auto-capture guard so a cold SW hydrates the Set before deciding.
-const stoppedTabs = new Set();
+// tab id → the origin it was stopped on, '' when unknown. Only the ids are stored: which sites the
+// user visits is not ours to keep.
+const stoppedTabs = new Map();
 const stoppedReady = (async () => {
   try {
     const { stoppedTabs: s } = await chrome.storage.session.get('stoppedTabs');
-    if (Array.isArray(s)) s.forEach((id) => stoppedTabs.add(id));
+    if (Array.isArray(s)) s.forEach((id) => stoppedTabs.set(id, ''));
   } catch (e) {
     dlog('stoppedTabs hydrate failed:', e && e.message);
   }
 })();
 function persistStopped() {
-  chrome.storage.session.set({ stoppedTabs: [...stoppedTabs] }).catch((e) => dlog('stoppedTabs persist failed:', e && e.message));
+  chrome.storage.session.set({ stoppedTabs: [...stoppedTabs.keys()] }).catch((e) => dlog('stoppedTabs persist failed:', e && e.message));
 }
 
 async function hasOffscreenDocument() {
@@ -119,18 +122,10 @@ function ensureOffscreenDocument() {
   return creatingOffscreen;
 }
 
+// Only ordinary documents carry audio we may capture. Browsers built on Chromium each add their own
+// internal schemes (brave:, vivaldi:, opera:, …), so list what works instead of what does not.
 function isCapturableUrl(url) {
-  if (!url) return false;
-  return !(
-    url.startsWith('chrome://') ||
-    url.startsWith('chrome-extension://') ||
-    url.startsWith('chrome-untrusted://') ||
-    url.startsWith('edge://') ||
-    url.startsWith('opera://') || // Opera is a supported target — its internal pages aren't capturable
-    url.startsWith('about:') ||
-    url.startsWith('devtools://') ||
-    url.startsWith('view-source:')
-  );
+  return /^(https?|file|blob|data):/i.test(url || '');
 }
 
 // Tell the popup WHY no capture happened. Both early returns below used to write only to the
@@ -153,6 +148,7 @@ async function startCaptureTab(tab, auto) {
     return;
   }
   const epoch = invalidateCapture(tab.id);
+  startedOn.set(tab.id, originOf(tab.url));
   await stoppedReady; // a cold service worker must hydrate the Stopped set before deciding
   if (auto && stoppedTabs.has(tab.id)) {
     dlog('auto-capture skipped — user stopped this tab', tab.id);
@@ -206,9 +202,23 @@ async function getActiveTab() {
   return { id: tab.id, host, title: tab.title || '', favIconUrl: tab.favIconUrl || '', capturable: isCapturableUrl(tab.url) };
 }
 
+// '' for an address Chrome hides or that has no origin of its own, which never equals another one.
+const originOf = (url) => {
+  try {
+    const { origin, protocol } = new URL(url);
+    if (protocol === 'file:') return 'file://'; // local files are one site, as they are for rules
+    return origin === 'null' ? '' : origin;
+  } catch {
+    return '';
+  }
+};
+
 // Invalidate pending startup work before any await. Stop is always addressed to a stable tab id.
 const captureEpoch = new Map();
+// The origin the latest capture of a tab was started for, until something ends that capture.
+const startedOn = new Map();
 const invalidateCapture = (tabId) => {
+  startedOn.delete(tabId);
   const next = (captureEpoch.get(tabId) || 0) + 1;
   captureEpoch.set(tabId, next);
   return next;
@@ -221,12 +231,22 @@ async function settingsForUrl(url) {
   return { eqFilters: sound.bands, gain: outputGain({ userGain: sound.gain, bands: sound.bands, on: local.AUTO_GAIN === true }), activePreset: sound.presetName };
 }
 
+async function rememberStoppedOrigin(tabId) {
+  try {
+    const { url } = await chrome.tabs.get(tabId);
+    if (stoppedTabs.has(tabId)) stoppedTabs.set(tabId, originOf(url));
+  } catch (e) {
+    dlog('stopped tab is gone:', e && e.message);
+  }
+}
+
 async function stopCaptureTab(tabId) {
   if (!Number.isInteger(tabId) || tabId < 0) return;
   invalidateCapture(tabId);
   await stoppedReady;
-  stoppedTabs.add(tabId);
+  stoppedTabs.set(tabId, '');
   persistStopped();
+  rememberStoppedOrigin(tabId);
   reportSkip('stopped', tabId);
   if (!(await hasOffscreenDocument())) return;
   // A later manual Start clears this intent before its own async startup. An old lookup must
@@ -272,37 +292,57 @@ chrome.commands.onCommand.addListener((command) => {
   })().catch((e) => dlog('toggle-eq failed:', e && e.message));
 });
 
+const navigations = new Map();
+
 // Same-origin URL changes retain capture. A hidden/unknown destination or a different origin
 // cannot inherit the old site's sound: activeTab may already have been revoked, so stop safely.
 chrome.tabs.onUpdated.addListener((tabId, info, tab) => {
   if (info.status !== 'loading' && typeof info.url !== 'string') return;
-  const epoch = invalidateCapture(tabId);
+  // Chrome sends 'loading' when ANY frame commits, so every ad refresh and embedded player arrives
+  // here. It names the address in `info.url` when the page itself moved to a new one, so a readable
+  // tab address without it means the same page is still there: a subframe, or a plain reload.
+  // Treating those as navigation used to switch the equalizer off, forget an explicit Stop, and
+  // cancel a capture that was still starting.
+  if (typeof info.url !== 'string' && tab?.url) return;
+  // No address here means Chrome hid it: activeTab was revoked, so this is another site.
+  const url = info.url || tab?.pendingUrl;
+  const origin = originOf(url);
+  // A video page changes its address all the time. On the site a capture was started for, that is
+  // no reason to cancel the start.
+  const sameStart = !!origin && startedOn.get(tabId) === origin;
+  const epoch = sameStart ? captureEpoch.get(tabId) : invalidateCapture(tabId);
+  const visit = (navigations.get(tabId) || 0) + 1;
+  navigations.set(tabId, visit);
+  const superseded = () => captureEpoch.get(tabId) !== epoch || navigations.get(tabId) !== visit;
   (async () => {
     await stoppedReady;
-    if (stoppedTabs.delete(tabId)) persistStopped();
+    // After a worker restart the origin is unknown, and a readable address is the best evidence that
+    // this is still the site where Stop was pressed.
+    const stopped = stoppedTabs.get(tabId);
+    if (stopped !== undefined && !(origin && (!stopped || stopped === origin))) {
+      stoppedTabs.delete(tabId);
+      persistStopped();
+    }
     if (!(await hasOffscreenDocument())) return;
     const status = await chrome.runtime.sendMessage({ target: 'offscreen', type: 'getStatus' });
-    if ((captureEpoch.get(tabId) || 0) !== epoch) return;
+    if (superseded()) return;
     const current = status?.tabs?.find((entry) => entry.id === tabId);
-    // tab.url can still describe the old committed document during loading; only the changed
-    // URL or pending destination can establish where this navigation is going.
-    const url = info.url || tab?.pendingUrl;
-    let sameOrigin = false;
-    try { sameOrigin = !!current?.url && !!url && new URL(current.url).origin === new URL(url).origin && isCapturableUrl(url); } catch {}
+    if (!current && sameStart) return; // not running yet, and Stop would cancel it
+    const sameOrigin = !!origin && originOf(current?.url) === origin && isCapturableUrl(url);
     if (!sameOrigin) {
       await chrome.runtime.sendMessage({ target: 'offscreen', type: 'stopCapture', tabId }).catch(() => {});
       if (current) chrome.runtime.sendMessage({ type: 'captureInterrupted', tabId, reason: 'navigation' }).catch(() => {});
       return;
     }
     const settings = await settingsForUrl(url);
-    if ((captureEpoch.get(tabId) || 0) !== epoch) return;
+    if (superseded()) return;
     await chrome.runtime.sendMessage({
       target: 'offscreen', type: 'applySettings', tabId, ...settings,
       tab: { id: tabId, url, title: tab?.title || current.title || '', favIconUrl: tab?.favIconUrl || current.favIconUrl || '' }
     }).catch(() => {});
   })().catch((e) => {
     // Failure to refresh must not leave a stale site's profile running.
-    if ((captureEpoch.get(tabId) || 0) !== epoch) return;
+    if (superseded()) return;
     chrome.runtime.sendMessage({ target: 'offscreen', type: 'stopCapture', tabId }).catch(() => {});
     dlog('navigation refresh failed:', e && e.message);
   });

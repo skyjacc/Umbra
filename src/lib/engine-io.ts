@@ -165,7 +165,6 @@ export async function writeDefaultEq(bands: Band[], gain: number, presetName = '
     await chrome.storage.local.set({
       [DEFAULT_EQ_KEY]: { v: 1, filters, gain: clampMasterGain(gain), preset: presetName, updatedAt: Date.now() }
     });
-
     return { ok: true };
   } catch (e) {
     return persistFailed(e);
@@ -179,7 +178,6 @@ export async function writeDefaultEq(bands: Band[], gain: number, presetName = '
 export async function clearDefaultEq(): Promise<PersistResult> {
   if (!hasChrome() || !chrome.storage) return { ok: false, error: 'no storage' };
   try {
-
     await chrome.storage.local.remove(DEFAULT_EQ_KEY);
     return { ok: true };
   } catch (e) {
@@ -191,7 +189,6 @@ export async function writeJournal(journal: unknown): Promise<PersistResult> {
   if (!hasChrome() || !chrome.storage) return { ok: false, error: 'no storage' };
   try {
     await chrome.storage.local.set({ [JOURNAL_KEY]: journal });
-
     return { ok: true };
   } catch (e) {
     return persistFailed(e);
@@ -216,7 +213,6 @@ export async function readJournal(): Promise<unknown> {
 export async function clearJournal(): Promise<void> {
   if (!hasChrome() || !chrome.storage) return;
   try {
-
     await chrome.storage.local.remove(JOURNAL_KEY);
   } catch {
     /* ignore */
@@ -306,12 +302,12 @@ export async function readInitialState(): Promise<InitialState> {
   return { ...base, presets, readable: true };
 }
 
-// Read presets from sync storage, self-healing legacy/out-of-range values.
-export async function refreshPresets(): Promise<Record<string, PresetBands>> {
-  const result = await refreshPresetsResult();
-  return result.ok ? result.presets : {};
-}
-
+/**
+ * Read presets from sync storage, self-healing legacy/out-of-range values.
+ *
+ * A failed read is reported, never returned as "no presets": the popup would drop every user preset
+ * and flatten the sites whose rules point at one.
+ */
 export async function refreshPresetsResult(): Promise<{ ok: true; presets: Record<string, PresetBands> } | { ok: false }> {
   const presets: Record<string, PresetBands> = {};
   if (!hasChrome() || !chrome.storage) return { ok: false };
@@ -409,7 +405,6 @@ export async function writeRulesResult(rules: Rule[]): Promise<PersistResult> {
     // dragged rule is 702 of them unrounded, so the array stops fitting at eleven saved sites.
     // See quantize.ts for why the write is the only place this is allowed to happen.
     await chrome.storage.sync.set({ [RULES_KEY]: quantizeRules(rules) });
-
     return { ok: true };
   } catch (e) {
     return persistFailed(e); // typically the sync write quota
@@ -492,22 +487,25 @@ export function decodeShare(code: string): SharePayload | null {
   return null;
 }
 
-export async function importPresetsText(text: string): Promise<{ count: number; error?: string }> {
+/** Why an import stored nothing. A code, so the popup can say it in the user's language. */
+export type ImportError = 'badJson' | 'noPresets' | 'saveFailed';
+
+export async function importPresetsText(text: string): Promise<{ count: number; error?: ImportError }> {
   let parsed: unknown;
   try {
     parsed = JSON.parse(text);
   } catch {
-    return { count: 0, error: 'not a valid JSON file' };
+    return { count: 0, error: 'badJson' };
   }
   const presets = normalizePresets(parsed);
   const names = Object.keys(presets);
-  if (!names.length) return { count: 0, error: 'no compatible presets in that file' };
+  if (!names.length) return { count: 0, error: 'noPresets' };
   const toSet: Record<string, PresetBands> = {};
   for (const n of names) toSet[PRESET_PREFIX + n] = presets[n];
   try {
     await chrome.storage.sync.set(toSet);
   } catch {
-    return { count: 0, error: 'save failed (storage full?)' };
+    return { count: 0, error: 'saveFailed' };
   }
   return { count: names.length };
 }

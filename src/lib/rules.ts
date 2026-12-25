@@ -7,12 +7,12 @@
 //   youtube.            registrable name + ANY tld, no subdomains   (youtube.com, youtube.gg)
 //   .youtube.           name anywhere: subdomains + any tld         (music.youtube.com, youtube.gg)
 //   .youtube.com        any subdomain, fixed tld                    (music.youtube.com, youtube.com)
-//   soundcloud          bare word == "soundcloud." (name + any tld)
+//   soundcloud          bare word == "soundcloud." (name + any tld), or a host that is just that
+//                       word: localhost, a NAS, a router
 // A rule may hold several patterns (OR); the first rule whose ANY pattern matches wins.
 //
-// Caveat: matching is label-based with no Public Suffix List, so multi-part TLDs
-// (e.g. .co.uk) are matched approximately. Fine for the single-label TLDs common on
-// streaming/piracy sites (.com/.gg/.lol/.to/.ru).
+// Caveat: matching is label-based with no Public Suffix List. Common two-part country endings
+// (.co.uk, .com.br) count as one tld, see SECOND_LEVEL; rarer ones do not.
 import type { PresetBands } from './presets';
 
 export interface Rule {
@@ -41,18 +41,33 @@ export const parsePatterns = (raw: string): string[] =>
     .map((s) => s.trim().toLowerCase())
     .filter(Boolean);
 
+// Known second-level labels sitting under a 2-letter ccTLD. Without this, bbc.co.uk would yield
+// "co", and ".co." would then match amazon.co.jp and half the web.
+const SECOND_LEVEL = new Set(['co', 'com', 'net', 'org', 'ac', 'gov', 'edu', 'or', 'ne', 'go']);
+
+/** How many labels the ending of a host takes: 2 for bbc.co.uk, 1 otherwise. */
+const endingLength = (labels: string[]): number => {
+  const n = labels.length;
+  return n >= 3 && labels[n - 1].length === 2 && SECOND_LEVEL.has(labels[n - 2]) ? 2 : 1;
+};
+
 export function hostMatchesPattern(host: string, pattern: string): boolean {
   const h = normHost(host);
   if (!h) return false;
-  const p = (pattern || '').trim().toLowerCase();
+  // The host arrives without `www.` or a port, so a pattern typed with them has to lose them too.
+  const p = (pattern || '').trim().toLowerCase().replace(/:\d+$/, '').replace(/^www\.(?=.)/, '');
   if (!p) return false;
 
-  let lead = p.startsWith('.');
+  const lead = p.startsWith('.');
   let trail = p.endsWith('.');
   const core = p.replace(/^\.+/, '').replace(/\.+$/, '');
   if (!core) return false;
-  // A bare word ("soundcloud") is shorthand for "soundcloud." — name + any tld.
-  if (!lead && !trail && !core.includes('.')) trail = true;
+  // A bare word ("soundcloud") is shorthand for "soundcloud." — name + any tld. It is also the exact
+  // address of a host with no tld at all (localhost, nas), which "name + one more label" never is.
+  if (!lead && !trail && !core.includes('.')) {
+    if (h === core) return true;
+    trail = true;
+  }
 
   const hl = h.split('.');
   const cl = core.split('.');
@@ -60,8 +75,10 @@ export function hostMatchesPattern(host: string, pattern: string): boolean {
   if (!lead && !trail) return h === core; // exact host (has dots, no markers)
 
   if (trail && !lead) {
-    // registrable name + exactly one tld label, no subdomains
-    return hl.length === cl.length + 1 && hl.slice(0, cl.length).join('.') === core;
+    // registrable name + exactly one ending, no subdomains. "co.uk" is one ending, and so is the
+    // "uk" that is left when the pattern spells out "bbc.co.".
+    const ending = hl.length - cl.length;
+    return (ending === 1 || ending === endingLength(hl)) && hl.slice(0, cl.length).join('.') === core;
   }
   if (lead && !trail) {
     // any subdomain, fixed suffix (core already includes the tld)
@@ -90,10 +107,6 @@ export const newRuleId = (): string => 'r_' + crypto.randomUUID();
 
 export type PatternScope = 'exact' | 'anyTld' | 'anySub';
 
-// Known second-level labels sitting under a 2-letter ccTLD. Without this, bbc.co.uk would yield
-// "co", and ".co." would then match amazon.co.jp and half the web.
-const SECOND_LEVEL = new Set(['co', 'com', 'net', 'org', 'ac', 'gov', 'edu', 'or', 'ne', 'go']);
-
 /**
  * Build the pattern a one-click "rule for this site" should use.
  *
@@ -106,12 +119,12 @@ const SECOND_LEVEL = new Set(['co', 'com', 'net', 'org', 'ac', 'gov', 'edu', 'or
 export function patternForHost(host: string, scope: PatternScope): string {
   const h = normHost(host);
   if (!h) return '';
-  if (scope === 'exact') return h;
+  // An IP address or a one-word host has no name/ending to generalize: "192.168.1.5" would become
+  // "1.", and "nas" would become "nas.", which does not match "nas".
+  if (scope === 'exact' || !h.includes('.') || /^\d+(\.\d+){3}$/.test(h)) return h;
 
   const labels = h.split('.');
-  let baseIdx = labels.length - 2;
-  if (baseIdx >= 1 && SECOND_LEVEL.has(labels[baseIdx]) && labels[labels.length - 1].length === 2) baseIdx -= 1;
-  const base = baseIdx >= 0 ? labels[baseIdx] : h; // registrable name label
+  const base = labels[labels.length - endingLength(labels) - 1]; // registrable name label
 
   return scope === 'anyTld' ? base + '.' : '.' + base + '.';
 }
