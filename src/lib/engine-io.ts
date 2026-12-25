@@ -12,7 +12,7 @@ import { quantizeRules } from './quantize';
 export { flatBands, presetToBands } from './sound-profile';
 import { flatBands } from './sound-profile';
 
-export const BUILD = '2.5.0';
+export const BUILD = '2.5.1';
 export const PRESET_PREFIX = 'PRESETS.';
 export const RULES_KEY = 'RULES'; // sync: ordered domain-rules array
 export const AUTO_GAIN_KEY = 'AUTO_GAIN'; // local: shared with the service worker

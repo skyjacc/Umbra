@@ -5,12 +5,13 @@ stands**. For narrower docs see the [Documentation index](#15-documentation-inde
 
 - **Name:** Umbra EQ — Equalizer & Bass Boost
 - **Type:** Browser extension, Manifest V3 (Chromium: Chrome, Edge, Opera)
-- **Source version:** 2.5.0, with unreleased fixes on top (see `CHANGELOG.md` and §11)
+- **Source version:** 2.5.1 (see `CHANGELOG.md` and §11)
 - **License:** MIT (author: skyjacc) — see `LICENSE`
 - **Status as of 2026-12-25:** the
   [public Chrome Web Store listing](https://chromewebstore.google.com/detail/plkncppcgglcjdkmcdeajhbfccbnnoee)
-  shows **2.5.0**, updated 2026-11-09. The GitHub release for 2.5.0 is still a draft, so
-  `releases/latest` serves 2.4.1.
+  shows **2.5.0**, updated 2026-11-09. 2.5.1 is prepared in source; it is not
+  tagged or submitted. The GitHub release for 2.5.0 is still a draft, so `releases/latest`
+  serves 2.4.1.
   Public repository: `skyjacc/Umbra`. A source version, GitHub
   release or uploaded ZIP does not establish store publication. See §13 for remaining checks.
 
@@ -280,7 +281,7 @@ powershell -ExecutionPolicy Bypass -File build-zip.ps1   # → release/umbra-eq-
 
 ## 13. Status — done vs. pending
 
-**Implemented in source 2.5.0:** MV3 per-tab capture, an 11-band engine with smoothed parameters and an output limiter,
+**Implemented in source 2.5.1:** MV3 per-tab capture, an 11-band engine with smoothed parameters and an output limiter,
 model-v2 popup resolution (global profile + rules), built-in + user presets with
 self-heal + prototype-pollution guards, share-by-code, RU/EN UI, 4 themes + custom hue,
 band guide, full-window global editor, onboarding, bundled OFL fonts, own crescent logo,
@@ -288,10 +289,12 @@ automated unit and DOM suites, CI and a public repository. The original compact 
 retained with targeted readability, keyboard, focus and responsive-layout fixes.
 State/runtime fixes cover stale capture completions, offscreen recovery, pending edits,
 storage-read failures and conflicting save/reset/undo operations. EN/RU store metadata
-and descriptions are prepared. These are implementation facts, not store-review approval.
+and descriptions are prepared. 2.5.1 adds fixes only; the feature set is that of 2.5.0.
+These are implementation facts, not store-review approval.
 
 **Published:** the Chrome Web Store listing shows **2.5.0**, updated 2026-11-09 (checked
-2026-12-25). The GitHub release for 2.5.0 is still a draft.
+2026-12-25). The GitHub release for 2.5.0 is still a draft. Checks for 2.5.1 are in
+[`docs/store/validation-2.5.1.md`](docs/store/validation-2.5.1.md).
 
 **Real-site validation, 2026-11-09:** the production ZIP with SHA-256
 `1e277e2921368937a27d79664aefbae07cf1046ecf6761fdca79cab4018b374c` was exercised in official
@@ -316,8 +319,9 @@ and applied before the common limiter without changing the stored master gain. I
 estimate, not measured loudness matching; an engaged limiter can reduce its audible effect.
 
 **Pending / optional:**
-1. Publish the draft GitHub release for 2.5.0, then release the fixes under `[Unreleased]`
-   (see [`DEPLOY.md`](DEPLOY.md)). Additional store languages remain optional; current aggregate
+1. Release 2.5.1: go through the Pre-submit list by hand, tag `v2.5.1`, then upload the package
+   to Chrome Web Store (see [`DEPLOY.md`](DEPLOY.md)). Publish or delete the draft GitHub
+   release for 2.5.0 first. Additional store languages remain optional; current aggregate
    store metrics do not establish which acquisition source caused growth.
 2. Record a demo of the shipped UI if needed; do not use the withdrawn redesign as a release asset.
 3. Prepare Edge Add-ons + Opera listings if pursuing those stores; complete their current
@@ -326,7 +330,7 @@ estimate, not measured loudness matching; an engaged limiter can reduce its audi
 
 ## 14. Roadmap
 
-The 2.5.0 release scope is the implemented feature set above. Night mode, headphone AutoEQ,
+The 2.5.x release scope is the implemented feature set above. Night mode, headphone AutoEQ,
 automatic loudness normalization and voice separation are not included. Earlier monetization
 ideas are not implemented or part of this release; no paid tier is being announced here.
 
